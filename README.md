@@ -5,9 +5,10 @@ zero API cost, full code privacy, no rate limits.
 
 This repository is a complete, reproducible workstation setup:
 **Qwen4-35B-A3B (35B MoE, 3B active) served by llama.cpp on a single RTX 3090 Ti
-(24 GB VRAM)**, wired into VS Code agents (Cline / Continue / Roo Code), aider, and
-a curated `.clinerules/` framework — plus the benchmarking harness, performance
-research, and a llama.cpp patch that make deep-context agent loops fast and stable.
+(24 GB VRAM)**, wired into VS Code agents — **Cline** as the primary agent,
+**Continue.dev** for sidebar chat and tab autocomplete — plus a curated
+`.clinerules/` framework, the benchmarking harness, performance research, and
+a llama.cpp patch that make deep-context agent loops fast and stable.
 
 > **Hardware reference target:** NVIDIA RTX 3090 Ti 24 GB · Intel i7-12700K · 64 GB RAM · NVMe SSD · Ubuntu/Debian Linux.
 > The setup degrades gracefully: smaller GPUs use fewer offloaded layers (the launcher asks for a VRAM budget).
@@ -24,7 +25,7 @@ research, and a llama.cpp patch that make deep-context agent loops fast and stab
 | **Speed modes** | One launcher, three Qwen4 modes: `baseline` (q8_0 KV, stable ~120–134 tok/s), `maxspeed` (embedded MTP n2 + q4_0 KV + `-bs`, +25–56% decode), `ngram` (ngram-mod speculation, VRAM-neutral) | `scripts/start_server.sh`, `scripts/switch_mtp.sh` |
 | **Autocomplete sidecar** | Qwen2.5-Coder-1.5B FIM server on `:8081` for instant tab completion | `scripts/start_autocomplete_server.sh` |
 | **Agent framework** | 13 `.clinerules` files (~13k tokens, cache-friendly static prefix), workflows (AI-DLC, PR review, CI/CD), skills (audit, diagnose, tests, design patterns, explain) — assembled from community repos | `.clinerules/` |
-| **Client configs** | Ready-made Cline / Continue / Roo Code / aider configurations pointing at the local OpenAI-compatible API | `configs/` |
+| **Client configs** | Ready-made Continue.dev configuration + systemd unit template; Cline is configured step-by-step in the guides | `configs/` |
 | **Measurement harness** | A/B benchmark suite with greedy output-hash guardrails, server-side timings, `--compare`; GPU thermal logger; persistent progress/failure records | `scripts/bench_llm.py`, `scripts/benchmark.sh`, `scripts/gpu_thermal_logger.sh`, `docs/performance/` |
 | **Research** | 450-line survey of inference-speedup repos/techniques for this exact model class + GPU, with verdicts and a retry ladder | `RESEARCH_INFERENCE_SPEEDUPS.md`, `docs/RESOURCES.md` |
 
@@ -46,6 +47,10 @@ research, and a llama.cpp patch that make deep-context agent loops fast and stab
 | Software | `git`, `cmake`, `g++`, `python3`, `pipx`, Hugging Face CLI (`hf`) | see §5 Quick start |
 
 ## 4. Quick start
+
+> **New to local LLMs?** Start with **[GETTING_STARTED.md](GETTING_STARTED.md)** —
+> a manual, no-assistance walkthrough from a bare Linux machine to a working
+> model chatting in Cline.
 
 Full details — including every env knob, client configuration, and troubleshooting —
 in **[FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md)**.
@@ -75,20 +80,22 @@ HELPME_MODEL=3 HELPME_KV=baseline ./scripts/start_server.sh
 
 Then connect your editor (Cline: API provider *OpenAI Compatible*, base URL
 `http://127.0.0.1:8080/v1`, model `coder-primary`) — step-by-step in
-[FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §5–6.
+[GETTING_STARTED.md](GETTING_STARTED.md) Steps 6–8 or
+[FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §7.
 
 ## 5. Repository layout
 
 ```
 local-llm/
 ├── README.md                     ← you are here
+├── GETTING_STARTED.md            ← manual zero-to-Cline setup (no assistant needed)
 ├── FULL_SETUP_GUIDE.md          ← canonical end-to-step-by-step setup
 ├── DAILY_WORKFLOW.md            ← day-2 operations (start/stop/service modes)
 ├── MODEL_SELECTION_MATRIX.md    ← model roster & editor setup matrix
 ├── RESEARCH_INFERENCE_SPEEDUPS.md ← optimization research + verdicts
 ├── config.env.example           ← copy to config.env (gitignored) for your paths
 ├── .clinerules/                 ← agent rules, workflows & skills (the deliverable)
-├── configs/                     ← Cline/Continue/Roo/aider configs + systemd unit template
+├── configs/                     ← Continue.dev config + systemd unit template
 ├── scripts/                     ← build, download, launch, benchmark, service tooling
 │   └── env.sh                   ← shared portable-path resolver used by all scripts
 ├── patches/                     ← local patches to external projects (llama.cpp MTP cap)
@@ -123,7 +130,8 @@ environment variable → `config.env` → default. See `config.env.example`.
 
 | Document | Purpose |
 |---|---|
-| [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) | **Start here.** System prep → build → download → serve → clients → rules → verify |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | **First time with local LLMs? Start here.** Manual setup: drivers → build → model → server → Cline |
+| [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) | Complete end-to-end reference: every phase, env knob, and troubleshooting path |
 | [DAILY_WORKFLOW.md](DAILY_WORKFLOW.md) | Day-2 operations: manual launch vs systemd service, stopping/freeing VRAM |
 | [MODEL_SELECTION_MATRIX.md](MODEL_SELECTION_MATRIX.md) | Which model to run when (roster + quant + speeds for 24 GB) |
 | [RESEARCH_INFERENCE_SPEEDUPS.md](RESEARCH_INFERENCE_SPEEDUPS.md) | Research foundation: every technique evaluated, verdicts, retry ladder |

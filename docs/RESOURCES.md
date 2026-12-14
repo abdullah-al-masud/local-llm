@@ -25,10 +25,8 @@ weights are downloaded to `$LOCAL_LLM_MODEL_DIR` by `scripts/download_models.sh`
 | `ggml-org/llama.cpp` PR #27569 / issue tracker | https://github.com/ggml-org/llama.cpp | Context for the MTP draft-ctx behavior our patch caps |
 | Hugging Face Hub CLI (`hf`) | https://github.com/huggingface/huggingface_hub | Model downloads (`hf download`) |
 | `unslothai/unsloth` | https://github.com/unslothai/unsloth | Dynamic quantization tooling (UD-IQ4_XS quants) |
-| aider | https://github.com/Aider-AI/aider | Terminal pair programming (`configs/.aider.conf.yml`) |
 | Cline | https://github.com/cline/cline | Primary VS Code agent (OpenAI-compatible provider) |
 | Continue.dev | https://github.com/continuedev/continue | Chat + tab autocomplete (`configs/continue-config.json`) |
-| Roo Code | https://github.com/RooCodeInc/Roo-Code | Alternative VS Code agent (`configs/roo-code-settings.json`) |
 
 ## 3. Agent rules & workflows (sources for `.clinerules/`)
 

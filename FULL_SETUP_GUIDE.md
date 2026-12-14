@@ -1,7 +1,10 @@
 # Full Setup Guide — Local Agentic Code Studio (end to end)
 
 > **Reference system:** NVIDIA RTX 3090 Ti (24 GB VRAM) · Intel i7-12700K · 64 GB RAM · Ubuntu/Debian Linux
-> **Core stack:** patched `llama.cpp` (`llama-server`) + **Qwen4-35B-A3B MoE** (unsloth UD-IQ4_XS GGUF) + **Cline / Continue / Roo Code / aider** + curated `.clinerules/`
+> **Core stack:** patched `llama.cpp` (`llama-server`) + **Qwen4-35B-A3B MoE** (unsloth UD-IQ4_XS GGUF) + **Cline** (primary agent) / **Continue.dev** + curated `.clinerules/`
+>
+> **New to local LLMs?** Follow [GETTING_STARTED.md](GETTING_STARTED.md) first —
+> a manual, no-assistance walkthrough. This guide is the full reference.
 >
 > Every machine-specific path in this guide is a variable from `config.env`
 > (see Phase 1). Defaults shown match the reference machine.
@@ -211,7 +214,7 @@ editing them mid-session invalidates the cache.
 
 All clients speak the OpenAI-compatible API at `http://127.0.0.1:8080/v1` with
 model id **`coder-primary`** (the alias every launcher registers) and API key
-`not-needed`. Ready-made configs live in `configs/`.
+`not-needed`. A ready-made Continue.dev config lives in `configs/`.
 
 ### 7.1 Cline (primary agent) — VS Code `saoudrizwan.claude-dev`
 1. Cline panel → Gear (⚙️) → **API Provider: OpenAI Compatible**
@@ -220,21 +223,17 @@ model id **`coder-primary`** (the alias every launcher registers) and API key
 4. Enable **Search-and-Replace** diff strategy; check **Supports Prompt Cache: Yes**
 5. Auto-approve: at least *read files/directories* to keep the loop moving.
 
-Reference settings snapshot: `configs/roo-code-settings.json` (same provider values apply to Roo Code).
-
 ### 7.2 Continue.dev (chat + tab autocomplete)
 Copy `configs/continue-config.json` into `~/.continue/config.json` (merge with
 existing content). It routes chat/edit to `:8080` (`coder-primary`) and tab
 autocomplete to the sidecar on `:8081` (`autocomplete-model`, Phase 7).
 
-### 7.3 aider (terminal pair programming)
-```bash
-pipx install aider-chat          # if not done in Phase 0
-ln -sf "$(pwd)/configs/.aider.conf.yml" ~/.aider.conf.yml
-cd <your-project> && aider       # auto-commits verified changes
-```
-Key settings: `cache-prompts: true`, `edit-format: diff`, `map-tokens: 2048`,
-model `openai/coder-primary`.
+### 7.3 Other OpenAI-compatible clients (optional)
+Any client that speaks the OpenAI-compatible API works with the same values:
+base URL `http://127.0.0.1:8080/v1`, model `coder-primary`, API key `not-needed`.
+For cache-friendly agent loops prefer settings that enable prompt caching and
+a diff/search-replace edit format (e.g. aider's `cache-prompts: true`,
+`edit-format: diff`, `map-tokens: 2048`, model `openai/coder-primary`).
 
 ---
 

@@ -19,7 +19,7 @@
 
 To achieve an autonomous, Cursor/Copilot-style workflow without paying any subscription fees:
 
-### Primary Agent Extension: **Roo Code (or Cline) in VS Code**
+### Primary Agent Extension: **Cline in VS Code**
 - **Role:** Autonomous Software Engineer (equivalent to Cursor Composer / Agent).
 - **How it works:** You give it a task; it inspects files, lists directories, writes code via search-and-replace diffs, runs tests in the integrated terminal, analyzes errors, and iterates until the feature passes.
 - **Provider Setting:** `OpenAI Compatible` -> `http://localhost:8080/v1` -> Model: `qwen4-35b-a3b` or `coder-primary`.
