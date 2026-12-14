@@ -1,0 +1,101 @@
+repository,url,optimization_area
+QwenLM/Qwen4,https://github.com/QwenLM/Qwen4,Official model and deployment guidance
+ggml-org/llama.cpp,https://github.com/ggml-org/llama.cpp,Local inference and GGUF quantization
+unslothai/unsloth,https://github.com/unslothai/unsloth,Local inference and fine-tuning
+sgl-project/sglang,https://github.com/sgl-project/sglang,High-performance model serving
+vllm-project/vllm,https://github.com/vllm-project/vllm,High-throughput model serving
+lightseekorg/tokenspeed,https://github.com/lightseekorg/tokenspeed,Optimized inference engine
+google-ai-edge/LiteRT-LM,https://github.com/google-ai-edge/LiteRT-LM,Edge inference
+Blaizzy/mlx-vlm,https://github.com/Blaizzy/mlx-vlm,Apple Silicon vision-language inference
+sudoingX/qwen4-35b-mtp,https://github.com/sudoingX/qwen4-35b-mtp,Qwen 4 speculative decoding experiments
+ollama/ollama,https://github.com/ollama/ollama,Local model management and serving
+turboderp-org/exllamav3,https://github.com/turboderp-org/exllamav3,Consumer GPU quantization and inference
+huggingface/transformers,https://github.com/huggingface/transformers,Model implementations and inference
+NVIDIA/TensorRT-LLM,https://github.com/NVIDIA/TensorRT-LLM,NVIDIA GPU inference optimization
+openvinotoolkit/openvino,https://github.com/openvinotoolkit/openvino,Cross-hardware inference optimization
+kvcache-ai/ktransformers,https://github.com/kvcache-ai/ktransformers,Heterogeneous CPU/GPU and MoE inference
+microsoft/onnxruntime,https://github.com/microsoft/onnxruntime,Cross-platform inference acceleration
+ml-explore/mlx-lm,https://github.com/ml-explore/mlx-lm,Apple Silicon LLM inference and quantization
+ModelCloud/GPTQModel,https://github.com/ModelCloud/GPTQModel,GPTQ quantization
+vllm-project/llm-compressor,https://github.com/vllm-project/llm-compressor,Model compression and quantization
+huggingface/optimum-quanto,https://github.com/huggingface/optimum-quanto,PyTorch model quantization
+mit-han-lab/llm-awq,https://github.com/mit-han-lab/llm-awq,AWQ quantization
+IST-DASLab/gptq,https://github.com/IST-DASLab/gptq,GPTQ research implementation
+NVIDIA/Model-Optimizer,https://github.com/NVIDIA/Model-Optimizer,Quantization pruning distillation and speculative decoding
+pytorch/ao,https://github.com/pytorch/ao,PyTorch quantization and optimization
+bitsandbytes-foundation/bitsandbytes,https://github.com/bitsandbytes-foundation/bitsandbytes,Low-bit quantization
+triton-lang/triton,https://github.com/triton-lang/triton,Custom GPU kernels and compiler
+Dao-AILab/flash-attention,https://github.com/Dao-AILab/flash-attention,Fast memory-efficient attention
+flashinfer-ai/flashinfer,https://github.com/flashinfer-ai/flashinfer,LLM serving kernels
+NVIDIA/cutlass,https://github.com/NVIDIA/cutlass,CUDA linear algebra kernels
+deepspeedai/DeepSpeed,https://github.com/deepspeedai/DeepSpeed,Distributed inference and training
+EleutherAI/lm-evaluation-harness,https://github.com/EleutherAI/lm-evaluation-harness,Model quality evaluation
+mlcommons/inference,https://github.com/mlcommons/inference,Inference benchmarking
+ml-explore/mlx,https://github.com/ml-explore/mlx,Apple Silicon array and compute framework
+lm-sys/FastChat,https://github.com/lm-sys/FastChat,LLM serving and evaluation
+InternLM/lmdeploy,https://github.com/InternLM/lmdeploy,Inference engines and local serving
+xorbitsai/inference,https://github.com/xorbitsai/inference,Inference engines and local serving
+ai-dynamo/dynamo,https://github.com/ai-dynamo/dynamo,Inference engines and local serving
+llm-d/llm-d,https://github.com/llm-d/llm-d,Inference engines and local serving
+bentoml/llm-optimizer,https://github.com/bentoml/llm-optimizer,Evaluation and benchmarking
+bentoml/BentoML,https://github.com/bentoml/BentoML,Inference engines and local serving
+mudler/LocalAI,https://github.com/mudler/LocalAI,Inference engines and local serving
+mozilla-ai/llamafile,https://github.com/mozilla-ai/llamafile,Inference engines and local serving
+ray-project/ray,https://github.com/ray-project/ray,Inference engines and local serving
+vllm-project/production-stack,https://github.com/vllm-project/production-stack,Inference engines and local serving
+triton-inference-server/server,https://github.com/triton-inference-server/server,Inference engines and local serving
+microsoft/onnxruntime-genai,https://github.com/microsoft/onnxruntime-genai,Inference engines and local serving
+openvinotoolkit/openvino.genai,https://github.com/openvinotoolkit/openvino.genai,Inference engines and local serving
+pytorch/executorch,https://github.com/pytorch/executorch,Inference engines and local serving
+NVIDIA/TensorRT,https://github.com/NVIDIA/TensorRT,Inference engines and local serving
+intel/neural-compressor,https://github.com/intel/neural-compressor,Quantization and model compression
+openvinotoolkit/nncf,https://github.com/openvinotoolkit/nncf,Quantization and model compression
+dropbox/hqq,https://github.com/dropbox/hqq,Quantization and model compression
+Vahe1994/AQLM,https://github.com/Vahe1994/AQLM,Quantization and model compression
+OpenGVLab/OmniQuant,https://github.com/OpenGVLab/OmniQuant,Quantization and model compression
+Tencent/AngelSlim,https://github.com/Tencent/AngelSlim,Quantization and model compression
+IST-DASLab/marlin,https://github.com/IST-DASLab/marlin,GPU kernels and attention acceleration
+mit-han-lab/TinyChatEngine,https://github.com/mit-han-lab/TinyChatEngine,Inference engines and local serving
+thu-ml/SageAttention,https://github.com/thu-ml/SageAttention,GPU kernels and attention acceleration
+thu-ml/SpargeAttn,https://github.com/thu-ml/SpargeAttn,GPU kernels and attention acceleration
+facebookresearch/xformers,https://github.com/facebookresearch/xformers,GPU kernels and attention acceleration
+linkedin/Liger-Kernel,https://github.com/linkedin/Liger-Kernel,GPU kernels and attention acceleration
+NVIDIA/TransformerEngine,https://github.com/NVIDIA/TransformerEngine,GPU kernels and attention acceleration
+NVIDIA/apex,https://github.com/NVIDIA/apex,GPU kernels and attention acceleration
+deepseek-ai/FlashMLA,https://github.com/deepseek-ai/FlashMLA,GPU kernels and attention acceleration
+deepseek-ai/DeepGEMM,https://github.com/deepseek-ai/DeepGEMM,GPU kernels and attention acceleration
+deepseek-ai/DeepEP,https://github.com/deepseek-ai/DeepEP,Inference engines and local serving
+LMCache/LMCache,https://github.com/LMCache/LMCache,KV-cache and speculative decoding
+mit-han-lab/streaming-llm,https://github.com/mit-han-lab/streaming-llm,KV-cache and speculative decoding
+facebookresearch/LayerSkip,https://github.com/facebookresearch/LayerSkip,KV-cache and speculative decoding
+FasterDecoding/Medusa,https://github.com/FasterDecoding/Medusa,KV-cache and speculative decoding
+hao-ai-lab/LookaheadDecoding,https://github.com/hao-ai-lab/LookaheadDecoding,KV-cache and speculative decoding
+intel/auto-round,https://github.com/intel/auto-round,Quantization and model compression
+modelscope/ms-swift,https://github.com/modelscope/ms-swift,Fine-tuning and training optimization
+hiyouga/LlamaFactory,https://github.com/hiyouga/LlamaFactory,Inference engines and local serving
+artidoro/qlora,https://github.com/artidoro/qlora,Fine-tuning and training optimization
+deepspeedai/DeepSpeed-MII,https://github.com/deepspeedai/DeepSpeed-MII,Inference engines and local serving
+vllm-project/vllm-ascend,https://github.com/vllm-project/vllm-ascend,Inference engines and local serving
+vllm-project/vllm-gaudi,https://github.com/vllm-project/vllm-gaudi,Inference engines and local serving
+AI-Hypercomputer/JetStream,https://github.com/AI-Hypercomputer/JetStream,Inference engines and local serving
+OpenBMB/CPM.cu,https://github.com/OpenBMB/CPM.cu,Inference engines and local serving
+mit-han-lab/omniserve,https://github.com/mit-han-lab/omniserve,Inference engines and local serving
+ROCm/aiter,https://github.com/ROCm/aiter,GPU kernels and attention acceleration
+modular/modular,https://github.com/modular/modular,Compilers and hardware deployment
+openxla/xla,https://github.com/openxla/xla,Compilers and hardware deployment
+apache/tvm,https://github.com/apache/tvm,Compilers and hardware deployment
+mlc-ai/mlc-llm,https://github.com/mlc-ai/mlc-llm,Compilers and hardware deployment
+mlc-ai/web-llm,https://github.com/mlc-ai/web-llm,Inference engines and local serving
+open-compass/opencompass,https://github.com/open-compass/opencompass,Evaluation and benchmarking
+huggingface/lighteval,https://github.com/huggingface/lighteval,Evaluation and benchmarking
+NVIDIA/FasterTransformer,https://github.com/NVIDIA/FasterTransformer,Inference engines and local serving
+ggml-org/ggml,https://github.com/ggml-org/ggml,GPU kernels and attention acceleration
+0xSero/turboquant,https://github.com/0xSero/turboquant,KV-cache and speculative decoding
+ModelTC/LightCompress,https://github.com/ModelTC/LightCompress,Quantization and model compression
+FujitsuResearch/OneCompression,https://github.com/FujitsuResearch/OneCompression,Quantization and model compression
+SqueezeAILab/SqueezeLLM,https://github.com/SqueezeAILab/SqueezeLLM,Quantization and model compression
+zhihu/ZhiLight,https://github.com/zhihu/ZhiLight,Inference engines and local serving
+huggingface/optimum-intel,https://github.com/huggingface/optimum-intel,Inference engines and local serving
+iree-org/iree,https://github.com/iree-org/iree,Compilers and hardware deployment
+jax-ml/jax,https://github.com/jax-ml/jax,Compilers and hardware deployment
+neuralmagic/compressed-tensors,https://github.com/neuralmagic/compressed-tensors,Quantization and model compression

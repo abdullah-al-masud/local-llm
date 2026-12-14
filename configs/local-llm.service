@@ -1,0 +1,32 @@
+# configs/local-llm.service — TEMPLATE with machine-specific paths.
+# Before installing (scripts/service_manager.sh install), edit the three
+# absolute paths below to match your machine:
+#   WorkingDirectory -> this repository's location on your disk
+#   ExecStart binary -> your llama-server binary (scripts/install_llama_cpp.sh
+#                       symlinks it to ~/.local/bin/llama-server by default)
+#   --model          -> your GGUF file (scripts/download_models.sh downloads to
+#                       $LOCAL_LLM_MODEL_DIR, default ~/hdd/local-llm/downloads)
+# systemd user units do not source config.env, so paths must be literal here.
+[Unit]
+Description=Local LLM Primary Inference Server (llama-server)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/masud/workspace/local-llm
+ExecStart=/home/masud/.local/bin/llama-server \
+    --model /home/masud/hdd/local-llm/downloads/qwen2.5-coder-32b-instruct-q4_k_m.gguf \
+    --alias qwen2.5-coder-32b-instruct,coder-primary \
+    --host 0.0.0.0 \
+    --port 8080 \
+    -ngl 99 \
+    -c 32768 \
+    -ctk q8_0 \
+    -ctv q8_0 \
+    -fa on \
+    --cache-prompt
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

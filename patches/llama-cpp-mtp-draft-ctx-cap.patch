@@ -1,0 +1,133 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 93513c95c..fed71ba0b 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -12,6 +12,7 @@
+ 
+ #include <algorithm>
+ #include <cassert>
++#include <cstdlib>
+ #include <cmath>
+ #include <cstring>
+ #include <fstream>
+@@ -1982,6 +1983,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     std::vector<int32_t> i_batch_beg;
+     std::vector<int32_t> i_batch_end;
+ 
++    // LOCAL PATCH (Task 2b, F-002): per-seq flag, set in process() when the draft
++    // ctx can no longer hold the target's positions (LLAMA_MTP_DRAFT_CTX cap).
++    // Once set, draft() produces no candidates for that seq and the target decodes
++    // without speculation until begin() resets the flag for the next request.
++    std::vector<bool> draft_exhausted;
++
+     // Hidden rows from the most recent target verification batch, grouped by seq.
+     // Row 0 corresponds to the sampled token, row N to the Nth accepted draft token.
+     std::vector<std::vector<float>> verify_h;
+@@ -2068,6 +2075,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         i_last.assign(n_seq, -1);
+         i_batch_beg.assign(n_seq, -1);
+         i_batch_end.assign(n_seq, -1);
++        draft_exhausted.assign(n_seq, false);
+ 
+         verify_h.assign(n_seq, {});
+         verify_h_rows.assign(n_seq, 0);
+@@ -2108,6 +2116,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         // reset here rather than per round, or two identical requests differ
+         common_sampler_reset(smpls[seq_id].get());
+ 
++        // F-002 guard: a new request gets a fresh drafting window
++        draft_exhausted[seq_id] = false;
++
+         const int32_t N = (int32_t) prompt.size();
+         if (N <= 0) {
+             return;
+@@ -2201,8 +2212,42 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+ 
+             auto * mem_dft = llama_get_memory(ctx_dft);
+ 
++            // LOCAL PATCH (Task 2b, F-002): graceful degradation instead of a hard
++            // failure when the draft ctx is full. The MTP draft mirrors the target's
++            // positions with no eviction, so once the conversation reaches the draft-ctx
++            // cap (LLAMA_MTP_DRAFT_CTX, default 131072) the catch-up decode below can no
++            // longer find a memory slot, the server throws, and the whole request dies
++            // ("failed to process speculative batch"). Instead: skip the catch-up decode
++            // and mark the seqs exhausted — draft() then produces no candidates and the
++            // target decodes without speculation (baseline speed) for the rest of the
++            // request. begin() resets the flag for the next request.
++            bool exhausted = false;
++            if (!is_mem_shared) {
++                const int32_t n_ctx_dft = llama_n_ctx_seq(ctx_dft);
++                int32_t last_pos_max = -1;
++                for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
++                    if (i_batch_end[seq_id] >= 0) {
++                        last_pos_max = std::max(last_pos_max, (int32_t) batch_in.tokens[i_batch_end[seq_id]].pos[0]);
++                    }
++                }
++                if (last_pos_max + 1 > n_ctx_dft) {
++                    exhausted = true;
++                    for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
++                        if (i_batch_end[seq_id] < 0) {
++                            continue;
++                        }
++                        if (!draft_exhausted[seq_id]) {
++                            SPC_WRN("seq %d: draft ctx full (%d tokens, batch reaches pos %d) - "
++                                    "MTP speculation disabled for this request (F-002 guard)\n",
++                                    (int) seq_id, n_ctx_dft, last_pos_max);
++                        }
++                        draft_exhausted[seq_id] = true;
++                    }
++                }
++            }
++
+             bool ok = true;
+-            for (int head = 0; head < n_mtp_layers; ++head) {
++            for (int head = 0; !exhausted && head < n_mtp_layers; ++head) {
+                 if (chain_heads) {
+                     // ref: https://github.com/ggml-org/llama.cpp/pull/24340/changes#r3413498544
+                     for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+@@ -2305,6 +2350,18 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 common_sampler_reset(smpls[seq_id].get());
+             }
+ 
++            // LOCAL PATCH (Task 2b, F-002): producing no candidates is the framework's
++            // normal "no draft" path — the target decodes alone for this round. Skip a
++            // seq when (a) process() marked it exhausted (draft ctx full) or (b) the
++            // remaining draft-ctx window cannot hold the full draft chain.
++            if (draft_exhausted[seq_id] ||
++                    (!is_mem_shared &&
++                     (int64_t) dp.pos0 + (int64_t) this->n_max >= (int64_t) llama_n_ctx_seq(ctx_dft))) {
++                drafting[seq_id] = false;
++                n_drafting--;
++                continue;
++            }
++
+             const int32_t idx = batch.add(dp.id_last, dp.pos0, seq_id, true);
+             batch.set_embd_state(idx, { pending_h[seq_id].data(), 1, (size_t) n_embd });
+ 
+@@ -3280,6 +3337,26 @@ common_speculative_init_result::common_speculative_init_result(
+     // the draft context holds as many tokens per sequence as the target context
+     cparams.n_ctx = llama_n_ctx(ctx_tgt);
+ 
++    // LOCAL PATCH (2026-12-14, Task 2): cap the MTP draft context size.
++    // Upstream inherits the target's full n_ctx here (ggml-org/llama.cpp#27569),
++    // so at -c 262144 the draft ctx demands a ~512 MiB KV cache that does not
++    // fit on 24 GB GPUs. The MTP draft consumes the target's hidden states via
++    // ctx_other; cap its window instead. Override without rebuilding via the
++    // LLAMA_MTP_DRAFT_CTX env var (tokens). Default 131072 keeps drafts working
++    // for sessions up to 128k tokens even on the catch-up-decode path.
++    // Inert unless --spec-type draft-mtp is selected.
++    if (spec_mtp) {
++        int mtp_draft_ctx_cap = 131072;
++        if (const char * env_cap = std::getenv("LLAMA_MTP_DRAFT_CTX")) {
++            const int requested = std::atoi(env_cap);
++            if (requested > 0) {
++                mtp_draft_ctx_cap = requested;
++            }
++        }
++        cparams.n_ctx = std::min(cparams.n_ctx,
++                                 static_cast<decltype(cparams.n_ctx)>(mtp_draft_ctx_cap));
++    }
++
+     // note: for small models maybe we can set this to the maximum possible draft from all speculative types
+     //       the extra memory for small models is likely negligible?
+     cparams.n_rs_seq  = 0;

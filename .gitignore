@@ -1,0 +1,19 @@
+# .gitignore
+# Machine-specific configuration (commit config.env.example instead).
+config.env
+
+# External reference clones — separate upstream repositories, intentionally not
+# part of this repo. See docs/RESOURCES.md for URLs and
+# scripts/clone_reference_repos.sh to re-create them locally.
+repos/
+
+# Python
+__pycache__/
+*.pyc
+
+# Logs & transient output
+*.log
+
+# Editor / OS noise
+.vscode/
+.DS_Store

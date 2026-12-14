@@ -1,0 +1,32 @@
+# Curated Model Roster & Editor Setup Matrix
+
+## 1. Top 1–2 Models Per Provider for RTX 3090 Ti (24 GB VRAM + 64 GB RAM)
+
+| Provider | Model Option | Quantization | Where it Runs | Generation Speed | Why It's Selected & When to Use It |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Qwen (Alibaba)** | **1. Qwen4-35B-A3B (MoE Flagship)** | `UD-IQ3_S` (~27.8 GB) | Hybrid (20 GB GPU + RAM) | 22–30 t/s | **S-Tier coding & reasoning flagship.** Replaces Qwen 3.8. 35B MoE with 3B active weights, hybrid linear attention, and up to 128k context. Operational default via `./scripts/start_server.sh`: 256k context (`-c 262144`, q8_0 KV baseline / q4_0 KV max-speed, `-np 1`, ~23 GB VRAM). |
+| | **2. Qwen2.5-Coder-32B-Instruct** | `Q4_K_M` (~19.8 GB) | 100% VRAM | 28–36 t/s | Dense daily driver agent with 100% VRAM fit and reliable tool calling. |
+| **DeepSeek** | **1. DeepSeek-R1-Distill-Qwen-32B** | `Q4_K_M` (~19.8 GB) | 100% VRAM | 25–30 t/s | **Highest intelligence & self-correction.** Uses test-time reasoning (`<think>` tokens) before code generation. Catches subtle bugs. |
+| | **2. DeepSeek-Coder-V2-Lite-Instruct (16B MoE)** | `Q8_0` / FP16 (~16 GB) | 100% VRAM | 65–85 t/s | 300+ programming languages supported, 128k context, extremely fast token generation. |
+| **Llama (Meta)** | **1. Llama-3.3-70B-Instruct** | `Q3_K_M` (~33 GB) | Hybrid (20 GB GPU + RAM) | 5–8 t/s | **Highest architectural planning ceiling.** Broad reasoning, macro-architecture, edge-case analysis. |
+| | **2. Llama-3.1-8B-Instruct** | `Q8_0` (~8.5 GB) | 100% VRAM | 110–130 t/s | Lightning-fast auxiliary model for docstrings, git commit messages, and PR summarization. |
+| **Others (Mistral & BigCode)** | **1. Codestral 22B (Mistral)** | `Q5_K_M` (~16 GB) | 100% VRAM | 45–55 t/s | Dual-purpose powerhouse: strong agentic chat + built-in Fill-In-The-Middle (FIM) for 80k context. |
+| | **2. StarCoder2-3B (BigCode)** | `FP16` (~6 GB) / `Q8_0` (~3.5 GB) | 100% VRAM | >150 t/s | Dedicated background Tab autocomplete specialist; sub-50ms latency. |
+
+---
+
+## 2. The Recommended Editor & Agent Setup
+
+To achieve an autonomous, Cursor/Copilot-style workflow without paying any subscription fees:
+
+### Primary Agent Extension: **Roo Code (or Cline) in VS Code**
+- **Role:** Autonomous Software Engineer (equivalent to Cursor Composer / Agent).
+- **How it works:** You give it a task; it inspects files, lists directories, writes code via search-and-replace diffs, runs tests in the integrated terminal, analyzes errors, and iterates until the feature passes.
+- **Provider Setting:** `OpenAI Compatible` -> `http://localhost:8080/v1` -> Model: `qwen4-35b-a3b` or `coder-primary`.
+
+### Companion Extension: **Continue.dev**
+- **Role:** Sidebar Chat, `@codebase` RAG indexing, and inline ghost-text Tab autocomplete.
+- **Autocomplete Model:** `qwen2.5-coder-1.5b` or `starcoder2-3b` running on port `8081`.
+
+### Terminal Companion: **Aider (CLI)**
+- **Role:** Terminal pair programming with automated git commits and AST repo mapping.

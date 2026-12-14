@@ -1,0 +1,25 @@
+##########################################################
+# Aider Configuration for Local LLM Server (RTX 3090 Ti)
+##########################################################
+
+# Point to local llama-server running OpenAI compatible API
+openai-api-base: http://127.0.0.1:8080/v1
+openai-api-key: not-needed
+
+# Virtual model alias registered in llama-server
+model: openai/coder-primary
+
+# Enable prompt caching (huge speedup in multi-turn pair programming)
+cache-prompts: true
+
+# Diff editing format tailored for local coding models
+edit-format: diff
+
+# Tree-sitter repo map settings
+map-tokens: 2048
+
+# Automatic git commits for verified changes
+auto-commits: true
+
+# Terminal stream output
+stream: true
