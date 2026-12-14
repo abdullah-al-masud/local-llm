@@ -39,7 +39,7 @@
 | Mode | Flags | Character |
 |---|---|---|
 | `baseline` | `-ctk q8_0 -ctv q8_0`, no speculation | Stable default; ~120–134 tok/s short-ctx |
-| `maxspeed` | embedded MTP (`--spec-type draft-mtp`, n-max 2) + q4_0 KV + `-bs` | Fastest (+25–56% decode); requires the draft-ctx patch for deep contexts (F-002) |
+| `maxspeed` | embedded MTP (`--spec-type draft-mtp`, n-max 2) + q4_0 KV + `-bs` | Fastest (+24–61% decode); requires the draft-ctx patch for deep contexts (F-002) |
 | `ngram` | `--spec-type ngram-mod`, q8_0 KV | VRAM-neutral; tested neutral/negative at long context |
 
 Measured decode curve and all evidence: [`docs/performance/`](docs/performance/README.md).
@@ -149,11 +149,12 @@ Interactive menu (`./scripts/download_models.sh`) offers:
 
 | # | Model | Size | Role |
 |---|---|---|---|
-| 1 | Qwen2.5-Coder-32B Q4_K_M | ~19.8 GB | Dense daily-driver agent |
-| 2 | DeepSeek-R1-Distill-Qwen-32B Q4_K_M | ~19.8 GB | Deep reasoning (`<think>` tokens) |
-| 3 | Qwen2.5-Coder-1.5B Q8_0 | ~1.8 GB | Tab-autocomplete sidecar |
-| 4 | **Qwen4-35B-A3B UD-IQ4_XS** | **~29.8 GB** | **Flagship (recommended)** |
-| 5 | Qwen4-35B-A3B UD-IQ3_S | ~27.8 GB | Fallback 3-bit |
+| 1 | All models (full roster bundle) | ~71 GB | Everything below |
+| 2 | Qwen2.5-Coder-32B Q4_K_M | ~19.8 GB | Dense daily-driver agent |
+| 3 | DeepSeek-R1-Distill-Qwen-32B Q4_K_M | ~19.8 GB | Deep reasoning (`<think>` tokens) |
+| 4 | Qwen2.5-Coder-1.5B Q8_0 | ~1.8 GB | Tab-autocomplete sidecar |
+| 5 | **Qwen4-35B-A3B UD-IQ4_XS** | **~29.8 GB** | **Flagship (recommended)** |
+| 6 | Qwen4-35B-A3B UD-IQ3_S | ~27.8 GB | Fallback 3-bit |
 
 Manual equivalent for the flagship:
 ```bash
@@ -239,7 +240,7 @@ a diff/search-replace edit format (e.g. aider's `cache-prompts: true`,
 
 ## 8. Phase 6: Install the .clinerules framework
 
-`.clinerules/` in this repo is the assembled, cache-friendly ruleset (13 rule
+`.clinerules/` in this repo is the assembled, cache-friendly ruleset (11 rule
 files + `workflows/` + `skills/`), derived from community sources attributed in
 [docs/RESOURCES.md](docs/RESOURCES.md).
 

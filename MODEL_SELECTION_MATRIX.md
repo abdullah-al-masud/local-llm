@@ -4,7 +4,7 @@
 
 | Provider | Model Option | Quantization | Where it Runs | Generation Speed | Why It's Selected & When to Use It |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Qwen (Alibaba)** | **1. Qwen4-35B-A3B (MoE Flagship)** | `UD-IQ3_S` (~27.8 GB) | Hybrid (20 GB GPU + RAM) | 22–30 t/s | **S-Tier coding & reasoning flagship.** Replaces Qwen 3.8. 35B MoE with 3B active weights, hybrid linear attention, and up to 128k context. Operational default via `./scripts/start_server.sh`: 256k context (`-c 262144`, q8_0 KV baseline / q4_0 KV max-speed, `-np 1`, ~23 GB VRAM). |
+| **Qwen (Alibaba)** | **1. Qwen4-35B-A3B (MoE Flagship)** | `UD-IQ4_XS` (~29.8 GB; `UD-IQ3_S` ~27.8 GB fallback) | 100% VRAM (~23 GB) | ~120 tok/s short-ctx (measured: `docs/performance/`) | **S-Tier coding & reasoning flagship.** 35B MoE with 3B active weights, hybrid linear attention, and up to 256k context. Operational default via `./scripts/start_server.sh`: 256k context (`-c 262144`, q8_0 KV baseline / q4_0 KV max-speed, `-np 1`, ~23 GB VRAM). |
 | | **2. Qwen2.5-Coder-32B-Instruct** | `Q4_K_M` (~19.8 GB) | 100% VRAM | 28–36 t/s | Dense daily driver agent with 100% VRAM fit and reliable tool calling. |
 | **DeepSeek** | **1. DeepSeek-R1-Distill-Qwen-32B** | `Q4_K_M` (~19.8 GB) | 100% VRAM | 25–30 t/s | **Highest intelligence & self-correction.** Uses test-time reasoning (`<think>` tokens) before code generation. Catches subtle bugs. |
 | | **2. DeepSeek-Coder-V2-Lite-Instruct (16B MoE)** | `Q8_0` / FP16 (~16 GB) | 100% VRAM | 65–85 t/s | 300+ programming languages supported, 128k context, extremely fast token generation. |
@@ -28,5 +28,6 @@ To achieve an autonomous, Cursor/Copilot-style workflow without paying any subsc
 - **Role:** Sidebar Chat, `@codebase` RAG indexing, and inline ghost-text Tab autocomplete.
 - **Autocomplete Model:** `qwen2.5-coder-1.5b` or `starcoder2-3b` running on port `8081`.
 
-### Terminal Companion: **Aider (CLI)**
+### Terminal Companion (optional): **Aider (CLI)**
 - **Role:** Terminal pair programming with automated git commits and AST repo mapping.
+- **Setup:** any OpenAI-compatible client works — base URL `http://127.0.0.1:8080/v1`, model `coder-primary`, API key `not-needed`. Aider-specific cache-friendly settings: `cache-prompts: true`, `edit-format: diff`, `map-tokens: 2048`, model `openai/coder-primary` (see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §7.3).

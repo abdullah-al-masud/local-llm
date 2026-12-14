@@ -22,9 +22,9 @@ a llama.cpp patch that make deep-context agent loops fast and stable.
 | **Model & quantization** | `unsloth/Qwen4-35B-A3B-GGUF` UD-IQ4_XS (2 shards, ~30 GB), full GPU offload `-ngl 99`, 256k context (`-c 262144`, hybrid linear attention) | `scripts/download_models.sh`, `scripts/start_server.sh` |
 | **Inference engine** | llama.cpp built from source with `GGML_CUDA_FA_ALL_QUANTS=ON` (FlashAttention for all KV quants), q8_0 KV cache baseline (`-ctk/-ctv q8_0`), `--cache-prompt` prefix caching, `-np 1` | `scripts/install_llama_cpp.sh` |
 | **Engine patch** | MTP draft-context cap + graceful degradation at deep context (fixes failure **F-002**: `failed to process speculative batch` OOM); tunable via `LLAMA_MTP_DRAFT_CTX` without rebuilding | `patches/llama-cpp-mtp-draft-ctx-cap.patch`, `patches/README.md` |
-| **Speed modes** | One launcher, three Qwen4 modes: `baseline` (q8_0 KV, stable ~120–134 tok/s), `maxspeed` (embedded MTP n2 + q4_0 KV + `-bs`, +25–56% decode), `ngram` (ngram-mod speculation, VRAM-neutral) | `scripts/start_server.sh`, `scripts/switch_mtp.sh` |
+| **Speed modes** | One launcher, three Qwen4 modes: `baseline` (q8_0 KV, stable ~120–134 tok/s), `maxspeed` (embedded MTP n2 + q4_0 KV + `-bs`, +24–61% decode), `ngram` (ngram-mod speculation, VRAM-neutral) | `scripts/start_server.sh`, `scripts/switch_mtp.sh` |
 | **Autocomplete sidecar** | Qwen2.5-Coder-1.5B FIM server on `:8081` for instant tab completion | `scripts/start_autocomplete_server.sh` |
-| **Agent framework** | 13 `.clinerules` files (~13k tokens, cache-friendly static prefix), workflows (AI-DLC, PR review, CI/CD), skills (audit, diagnose, tests, design patterns, explain) — assembled from community repos | `.clinerules/` |
+| **Agent framework** | 11 `.clinerules` rule files + workflows (AI-DLC, PR review, CI/CD) + skills (audit, diagnose, tests, design patterns, explain) — ~13k tokens, cache-friendly static prefix; assembled from community repos | `.clinerules/` |
 | **Client configs** | Ready-made Continue.dev configuration + systemd unit template; Cline is configured step-by-step in the guides | `configs/` |
 | **Measurement harness** | A/B benchmark suite with greedy output-hash guardrails, server-side timings, `--compare`; GPU thermal logger; persistent progress/failure records | `scripts/bench_llm.py`, `scripts/benchmark.sh`, `scripts/gpu_thermal_logger.sh`, `docs/performance/` |
 | **Research** | 450-line survey of inference-speedup repos/techniques for this exact model class + GPU, with verdicts and a retry ladder | `RESEARCH_INFERENCE_SPEEDUPS.md`, `docs/RESOURCES.md` |
@@ -33,7 +33,7 @@ a llama.cpp patch that make deep-context agent loops fast and stable.
 
 - **Decode:** ~120–134 tok/s at short context; **~49–62 tok/s sustained at 63k–153k context** (latency-bound, *not* resource-bound — max 64 °C, clocks held).
 - **Prompt caching:** `--cache-prompt` delivered a **~95% cache hit on a 128k-token agent task** — the single biggest agent-loop win (first-turn prefill minutes → sub-second follow-ups).
-- **MTP max-speed:** +25–56% decode when the draft KV fits (q4_0); the F-002 guard converts deep-context OOM crashes into graceful baseline-speed degradation.
+- **MTP max-speed:** +24–61% decode when the draft KV fits (q4_0); the F-002 guard converts deep-context OOM crashes into graceful baseline-speed degradation.
 - Full evidence: [`docs/performance/`](docs/performance/README.md) (BENCHMARKS.md, PROGRESS.md, FAILURES.md, DIAGRAMS.md).
 
 ## 3. Requirements

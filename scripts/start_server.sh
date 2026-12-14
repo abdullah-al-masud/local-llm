@@ -8,7 +8,7 @@
 # Qwen4-35B-A3B (choice 3) also supports speed modes, merged from the retired
 # start_qwen4.sh on 2026-12-14:
 #   baseline = q8_0 KV, no speculation        (stable, ~120 tok/s)
-#   maxspeed = MTP n-max 2 + q4_0 KV + -bs    (fastest, +25-61% decode)
+#   maxspeed = MTP n-max 2 + q4_0 KV + -bs    (fastest, +24-61% decode)
 #   ngram    = ngram-mod speculation, q8_0 KV (VRAM-neutral)
 # Safety merged too: already-running guard, VRAM-free wait, health check, logs.
 #
@@ -125,7 +125,7 @@ if [ "${IS_QWEN4}" = "1" ]; then
         echo ""
         echo "Qwen4 speed mode:"
         echo "  1) baseline  (q8_0 KV, no speculation)   - stable, ~120 tok/s"
-        echo "  2) maxspeed  (MTP n2 + q4_0 KV + -bs)    - fastest, +25-61%*"
+        echo "  2) maxspeed  (MTP n2 + q4_0 KV + -bs)    - fastest, +24-61%*"
         echo "  3) ngram     (ngram-mod, q8_0 KV)        - VRAM-neutral"
         echo "  *maxspeed MTP OOMs at ~130k depth on b13185 (F-002); use baseline for deep sessions."
         read -rp "Speed mode [1-3, default: 2]: " speed_choice
