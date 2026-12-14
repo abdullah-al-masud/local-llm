@@ -1,5 +1,7 @@
 # Local Agentic LLM Code Studio
 
+![Local Agentic LLM Code Studio — VS Code with Cline drives an OpenAI-compatible llama.cpp server that fully offloads Qwen4-35B, Qwen2.5-Coder-32B and DeepSeek-R1-32B onto a single RTX 3090 Ti: zero API cost, full code privacy](assets/hero.svg)
+
 Run a Cursor/Copilot-class AI coding assistant **entirely on your own hardware** —
 zero API cost, full code privacy, no rate limits.
 
@@ -9,7 +11,7 @@ This repository is a complete, reproducible workstation setup:
 plus a curated `.clinerules/` framework, the benchmarking harness, performance
 research, and a llama.cpp patch that make deep-context agent loops fast and stable.
 
-> **Hardware reference target:** NVIDIA RTX 3090 Ti 24 GB · Intel i7-12700K · 64 GB RAM · NVMe SSD · Ubuntu/Debian Linux.
+> **Hardware reference target:** NVIDIA RTX 3090 Ti 24 GB · Intel i7-12700K · 64 GB RAM · Ubuntu/Debian Linux. Model weights live on a 4 TB HDD — an SSD/NVMe drive is optional and only shortens model load time.
 > The setup degrades gracefully: smaller GPUs use fewer offloaded layers (the launcher asks for a VRAM budget).
 
 ---
@@ -22,7 +24,7 @@ research, and a llama.cpp patch that make deep-context agent loops fast and stab
 | **Inference engine** | llama.cpp built from source with `GGML_CUDA_FA_ALL_QUANTS=ON` (FlashAttention for all KV quants), q8_0 KV cache baseline (`-ctk/-ctv q8_0`), `--cache-prompt` prefix caching, `-np 1` | `scripts/install_llama_cpp.sh` |
 | **Engine patch** | MTP draft-context cap + graceful degradation at deep context (fixes failure **F-002**: `failed to process speculative batch` OOM); tunable via `LLAMA_MTP_DRAFT_CTX` without rebuilding | `patches/llama-cpp-mtp-draft-ctx-cap.patch`, `patches/README.md` |
 | **Speed modes** | One launcher, three Qwen4 modes: `baseline` (q8_0 KV, stable ~120–134 tok/s), `maxspeed` (embedded MTP n2 + q4_0 KV + `-bs`, +24–61% decode), `ngram` (ngram-mod speculation, VRAM-neutral) | `scripts/start_server.sh`, `scripts/switch_mtp.sh` |
-| **Autocomplete sidecar** | Yes, a **separate** model on purpose: Qwen2.5-Coder-1.5B FIM server on `:8081` for instant tab completion — sub-100ms latency without churning the agent's prompt cache. Optional (~2–3 GB VRAM) | `scripts/start_autocomplete_server.sh` |
+| **Autocomplete sidecar** | Yes, a **separate** model on purpose: Qwen2.5-Coder-1.5B FIM server on `:8081` for instant tab completion — sub-100ms latency without churning the agent's prompt cache. Strictly opt-in (~2–3 GB VRAM; never auto-started by the launcher or the systemd unit) | `scripts/start_autocomplete_server.sh` |
 | **Agent framework** | 11 `.clinerules` rule files + workflows (AI-DLC, PR review, CI/CD) + skills (audit, diagnose, tests, design patterns, explain) — ~13k tokens, cache-friendly static prefix; assembled from community repos | `.clinerules/` |
 | **Client configs** | systemd unit template + optional backup client configuration; Cline is configured step-by-step in the guides | `configs/` |
 | **Measurement harness** | A/B benchmark suite with greedy output-hash guardrails, server-side timings, `--compare`; GPU thermal logger; persistent progress/failure records | `scripts/bench_llm.py`, `scripts/benchmark.sh`, `scripts/gpu_thermal_logger.sh`, `docs/performance/` |
@@ -41,7 +43,7 @@ research, and a llama.cpp patch that make deep-context agent loops fast and stab
 |---|---|---|
 | GPU | NVIDIA, 16 GB+ VRAM (Ampere sm_86+ recommended) | RTX 3090 Ti 24 GB |
 | RAM | 32 GB (64 GB allows hybrid offload of bigger models) | 64 GB |
-| Disk | ~75 GB free for weights (**NVMe/SSD strongly recommended**) | 1 TB NVMe |
+| Disk | ~75 GB free for weights (any disk — an HDD works; NVMe/SSD only shortens load time) | 4 TB HDD |
 | OS / drivers | Linux + NVIDIA driver (CUDA 11.8+ toolkit for building) | Ubuntu, CUDA 11.8 |
 | Software | `git`, `cmake`, `g++`, `python3`, `pipx`, Hugging Face CLI (`hf`) | see §5 Quick start |
 
@@ -95,6 +97,7 @@ local-llm/
 ├── config.env.example           ← copy to config.env (gitignored) for your paths
 ├── .clinerules/                 ← agent rules, workflows & skills (the deliverable)
 ├── configs/                     ← systemd unit template + backup client config
+├── assets/                      ← README hero figure (SVG)
 ├── scripts/                     ← build, download, launch, benchmark, service tooling
 │   └── env.sh                   ← shared portable-path resolver used by all scripts
 ├── patches/                     ← local patches to external projects (llama.cpp MTP cap)

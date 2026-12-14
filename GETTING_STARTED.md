@@ -102,13 +102,15 @@ Set the four variables to where things should live on **your** machine:
 
 | Variable | What it is | Suggested |
 |---|---|---|
-| `LOCAL_LLM_MODEL_DIR` | where model files download to | a folder on an **SSD/NVMe** drive (~35 GB free) |
+| `LOCAL_LLM_MODEL_DIR` | where model files download to | any drive with ~35 GB free — an HDD is fine (default: `~/hdd/local-llm/downloads`) |
 | `LOCAL_LLM_LLAMA_CPP_DIR` | where llama.cpp is cloned & built | any folder, e.g. `~/local-llm-bin/llama.cpp` |
 | `LOCAL_LLM_LOG_DIR` | where server logs go | `~` is fine |
 | `LOCAL_LLM_BIN_DIR` | where the `llama-server` binary is symlinked | `~/.local/bin` |
 
-> **Why SSD matters:** loading a ~30 GB model from an NVMe drive takes
-> seconds; from a spinning hard disk it can take many minutes, every start.
+> **Storage speed barely matters:** the model is loaded into VRAM at start-up
+> and inference never touches the disk afterwards. An SSD/NVMe drive only
+> shortens the cold start (seconds vs minutes for a ~30 GB model) — weights on
+> a spinning HDD work fine, which is what the default `~/hdd/...` path assumes.
 >
 > **Where llama.cpp lives:** the build directory defaults to
 > `~/local-llm-bin/llama.cpp` inside your home directory (resolved by

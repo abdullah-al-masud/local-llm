@@ -24,7 +24,8 @@ fi
 # llama.cpp git checkout used to build llama-server / llama-cli.
 LLAMA_CPP_DIR="${LOCAL_LLM_LLAMA_CPP_DIR:-${HOME}/local-llm-bin/llama.cpp}"
 
-# Directory where GGUF model files live (keep on NVMe/SSD; ~70 GB for full roster).
+# Directory where GGUF model files live (any disk works — an HDD only slows the
+# initial load into VRAM; ~70 GB for the full roster).
 MODEL_DIR="${LOCAL_LLM_MODEL_DIR:-${HOME}/hdd/local-llm/downloads}"
 
 # Directory where llama-server logs are written.

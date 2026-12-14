@@ -101,13 +101,15 @@ $EDITOR config.env
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LOCAL_LLM_MODEL_DIR` | `~/hdd/local-llm/downloads` | GGUF weights (NVMe/SSD!) |
+| `LOCAL_LLM_MODEL_DIR` | `~/hdd/local-llm/downloads` | GGUF weights (any disk — an HDD is fine) |
 | `LOCAL_LLM_LLAMA_CPP_DIR` | `~/local-llm-bin/llama.cpp` | llama.cpp checkout that gets built |
 | `LOCAL_LLM_LOG_DIR` | `~` | where `llama-server*.log` files go |
 | `LOCAL_LLM_BIN_DIR` | `~/.local/bin` | where `llama-server`/`llama-cli` binaries are symlinked (must be on `PATH`) |
 
-> Keep weights on NVMe/SSD: loading a ~30 GB GGUF takes seconds from NVMe vs
-> minutes from HDD. `config.env` is gitignored — your paths never leak into a commit.
+> Weights can live on a spinning disk: disk speed only affects how long the
+> ~30 GB GGUF takes to load into VRAM at start-up — inference speed afterwards
+> is identical on any disk. The default `~/hdd/...` path is an HDD by design.
+> `config.env` is gitignored — your paths never leak into a commit.
 >
 > The llama.cpp build lives in your home directory (`~/local-llm-bin/llama.cpp`
 > by default) — no root-level `/home/local-llm-bin/` path is needed anywhere.
@@ -272,7 +274,9 @@ serving autocomplete from it would also churn the prompt cache that makes
 agent loops fast. A small dedicated FIM model solves all three.
 
 A second small server provides fill-in-the-middle tab autocomplete without
-touching the main model's context:
+touching the main model's context. It is **strictly opt-in**: nothing in the
+launcher (`start_server.sh`) or the systemd unit ever starts it, so if you
+never run the script below, no autocomplete model runs in the background.
 
 ```bash
 ./scripts/download_models.sh          # option 4: Qwen2.5-Coder-1.5B Q8_0 (~1.8 GB)
