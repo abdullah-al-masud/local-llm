@@ -10,7 +10,7 @@
 #
 # The patch is inert unless --spec-type draft-mtp is passed, so baseline and
 # ngram modes are unaffected — no code rollback needed to restore normal
-# service; just run ./scripts/start_server.sh and pick baseline (or HELPME_KV=baseline).
+# service; just run ./scripts/start_server.sh and pick baseline (or LLM_KV=baseline).
 #
 # To remove the patch entirely:
 #   git -C "$LLAMA_CPP_DIR" checkout -- common/speculative.cpp
@@ -72,4 +72,4 @@ echo "[+] Build OK."
 
 cd "${REPO_ROOT}"
 echo "[*] Starting with MTP speculation (draft-ctx cap patch active)..."
-exec env HELPME_MODEL=3 HELPME_KV=maxspeed ./scripts/start_server.sh
+exec env LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh

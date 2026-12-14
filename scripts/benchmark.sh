@@ -29,7 +29,7 @@ TAG="${1:-run}"
 if ! curl -sf --max-time 5 "${URL}/health" >/dev/null 2>&1; then
     echo "[!] No healthy llama-server at ${URL}. Start it first:"
     echo "    ./scripts/start_server.sh   (interactive: model 3 + speed mode)"
-    echo "    HELPME_MODEL=3 HELPME_KV=maxspeed ./scripts/start_server.sh   (Qwen4 max-speed)"
+    echo "    LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh   (Qwen4 max-speed)"
     exit 1
 fi
 

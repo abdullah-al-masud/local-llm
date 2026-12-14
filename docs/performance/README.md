@@ -66,7 +66,7 @@ one JSON per benchmark run. Research foundation: [`../../RESEARCH_INFERENCE_SPEE
 5. **Weights are sacred.** No speed change may alter model weights or quant.
    Runtime flags, KV-cache type, and speculation are the only levers.
 6. **Keep the escape hatches.** `start_server.sh` must always offer a known-good
-   baseline mode (`HELPME_KV=baseline`) so any change is reversible in one command.
+   baseline mode (`LLM_KV=baseline`) so any change is reversible in one command.
 
 ---
 
@@ -75,9 +75,9 @@ one JSON per benchmark run. Research foundation: [`../../RESEARCH_INFERENCE_SPEE
 ```bash
 # --- start configs (scripts/start_server.sh — interactive model + VRAM menu) ---
 ./scripts/start_server.sh                                     # interactive: pick model 3 + speed mode
-HELPME_MODEL=3 HELPME_KV=maxspeed ./scripts/start_server.sh  # MAX-SPEED: MTP n2 + q4_0 + -bs  ⚠ F-002
-HELPME_MODEL=3 HELPME_KV=baseline ./scripts/start_server.sh  # BASELINE: q8_0, no MTP (stable)
-HELPME_MODEL=3 HELPME_KV=ngram ./scripts/start_server.sh     # ngram-mod speculation (VRAM-neutral)
+LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh  # MAX-SPEED: MTP n2 + q4_0 + -bs  ⚠ F-002
+LLM_MODEL=3 LLM_KV=baseline ./scripts/start_server.sh  # BASELINE: q8_0, no MTP (stable)
+LLM_MODEL=3 LLM_KV=ngram ./scripts/start_server.sh     # ngram-mod speculation (VRAM-neutral)
 
 # --- measure ---
 python3 scripts/bench_llm.py --tag <name>            # A/B suite -> benchmarks/results/

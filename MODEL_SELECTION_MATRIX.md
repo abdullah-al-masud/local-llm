@@ -24,10 +24,9 @@ To achieve an autonomous, Cursor/Copilot-style workflow without paying any subsc
 - **How it works:** You give it a task; it inspects files, lists directories, writes code via search-and-replace diffs, runs tests in the integrated terminal, analyzes errors, and iterates until the feature passes.
 - **Provider Setting:** `OpenAI Compatible` -> `http://localhost:8080/v1` -> Model: `qwen4-35b-a3b` or `coder-primary`.
 
-### Companion Extension: **Continue.dev**
-- **Role:** Sidebar Chat, `@codebase` RAG indexing, and inline ghost-text Tab autocomplete.
-- **Autocomplete Model:** `qwen2.5-coder-1.5b` or `starcoder2-3b` running on port `8081`.
+### Optional: Tab Autocomplete Sidecar
+- **Role:** inline ghost-text tab completions from a separate small FIM model — `qwen2.5-coder-1.5b` (or `starcoder2-3b`) on port `8081`; see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §9.
 
 ### Terminal Companion (optional): **Aider (CLI)**
 - **Role:** Terminal pair programming with automated git commits and AST repo mapping.
-- **Setup:** any OpenAI-compatible client works — base URL `http://127.0.0.1:8080/v1`, model `coder-primary`, API key `not-needed`. Aider-specific cache-friendly settings: `cache-prompts: true`, `edit-format: diff`, `map-tokens: 2048`, model `openai/coder-primary` (see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §7.3).
+- **Setup:** any OpenAI-compatible client works — base URL `http://127.0.0.1:8080/v1`, model `coder-primary`, API key `not-needed`. Aider-specific cache-friendly settings: `cache-prompts: true`, `edit-format: diff`, `map-tokens: 2048`, model `openai/coder-primary` (see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §7.2).

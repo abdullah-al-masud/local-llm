@@ -1,7 +1,7 @@
 # Full Setup Guide — Local Agentic Code Studio (end to end)
 
 > **Reference system:** NVIDIA RTX 3090 Ti (24 GB VRAM) · Intel i7-12700K · 64 GB RAM · Ubuntu/Debian Linux
-> **Core stack:** patched `llama.cpp` (`llama-server`) + **Qwen4-35B-A3B MoE** (unsloth UD-IQ4_XS GGUF) + **Cline** (primary agent) / **Continue.dev** + curated `.clinerules/`
+> **Core stack:** patched `llama.cpp` (`llama-server`) + **Qwen4-35B-A3B MoE** (unsloth UD-IQ4_XS GGUF) + **Cline** (primary agent) + curated `.clinerules/`
 >
 > **New to local LLMs?** Follow [GETTING_STARTED.md](GETTING_STARTED.md) first —
 > a manual, no-assistance walkthrough. This guide is the full reference.
@@ -38,9 +38,16 @@
 ### The three Qwen4 speed modes
 | Mode | Flags | Character |
 |---|---|---|
-| `baseline` | `-ctk q8_0 -ctv q8_0`, no speculation | Stable default; ~120–134 tok/s short-ctx |
-| `maxspeed` | embedded MTP (`--spec-type draft-mtp`, n-max 2) + q4_0 KV + `-bs` | Fastest (+24–61% decode); requires the draft-ctx patch for deep contexts (F-002) |
+| `baseline` | `-ctk q8_0 -ctv q8_0`, no speculation | Stable; ~120–134 tok/s short-ctx; pick for ultra-deep sessions |
+| `maxspeed` | embedded MTP (`--spec-type draft-mtp`, n-max 2) + q4_0 KV + `-bs` | **Launcher default.** Fastest (+24–61% decode); requires the draft-ctx patch for deep contexts (F-002) |
 | `ngram` | `--spec-type ngram-mod`, q8_0 KV | VRAM-neutral; tested neutral/negative at long context |
+
+**Default behavior:** `scripts/start_server.sh` starts Qwen4 in `maxspeed`
+mode and the interactive menu preselects it, so newcomers get the MTP speed
+benefit out of the box. F-002 caveat: the MTP draft context can exhaust VRAM
+at ~130k-token depth; the Phase 2 patch turns that crash into graceful
+degradation to baseline speed. For guaranteed deep-session behavior use
+`LLM_KV=baseline` or llama.cpp b13200+.
 
 Measured decode curve and all evidence: [`docs/performance/`](docs/performance/README.md).
 
@@ -101,6 +108,9 @@ $EDITOR config.env
 
 > Keep weights on NVMe/SSD: loading a ~30 GB GGUF takes seconds from NVMe vs
 > minutes from HDD. `config.env` is gitignored — your paths never leak into a commit.
+>
+> The llama.cpp build lives in your home directory (`~/local-llm-bin/llama.cpp`
+> by default) — no root-level `/home/local-llm-bin/` path is needed anywhere.
 
 ---
 
@@ -172,16 +182,16 @@ llama.cpp resolves shard 2 automatically from shard 1 — point the server at
 ### 6.1 Start
 ```bash
 ./scripts/start_server.sh                                    # interactive menu
-HELPME_MODEL=3 HELPME_KV=baseline ./scripts/start_server.sh  # Qwen4, stable
-HELPME_MODEL=3 HELPME_KV=maxspeed ./scripts/start_server.sh  # Qwen4, fastest (F-002 patched)
-HELPME_CTX=131072 ./scripts/start_server.sh                  # smaller context window
+LLM_MODEL=3 LLM_KV=baseline ./scripts/start_server.sh  # Qwen4, stable
+LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh  # Qwen4, fastest (F-002 patched)
+LLM_CTX=131072 ./scripts/start_server.sh                  # smaller context window
 ```
 
 Behavior worth knowing:
 - **Already-running guard:** refuses to start if a `llama-server` exists (prints its PID).
-- **VRAM-free wait:** 23+ GB frees slowly after a stop; the script waits (up to 180 s, `HELPME_VRAM_WAIT`) instead of aborting with "failed to fit params".
+- **VRAM-free wait:** 23+ GB frees slowly after a stop; the script waits (up to 180 s, `LLM_VRAM_WAIT`) instead of aborting with "failed to fit params".
 - **Health check:** waits for `/health`, then prints the confirmed `n_ctx` from `/props`.
-- **Live metrics line:** decode tok/s, prompt tok/s, speculation acceptance %, ctx peak, VRAM, busy slots (`HELPME_MONITOR=0` to disable).
+- **Live metrics line:** decode tok/s, prompt tok/s, speculation acceptance %, ctx peak, VRAM, busy slots (`LLM_MONITOR=0` to disable).
 - **Foreground:** `Ctrl+C` stops cleanly; logs at `$LOCAL_LLM_LOG_DIR/llama-server{,-mtp,-ngram}.log` (`tail -f`).
 - Stop from anywhere: `pkill -TERM -f llama-server`.
 
@@ -215,21 +225,16 @@ editing them mid-session invalidates the cache.
 
 All clients speak the OpenAI-compatible API at `http://127.0.0.1:8080/v1` with
 model id **`coder-primary`** (the alias every launcher registers) and API key
-`not-needed`. A ready-made Continue.dev config lives in `configs/`.
+`not-needed`.
 
 ### 7.1 Cline (primary agent) — VS Code `saoudrizwan.claude-dev`
 1. Cline panel → Gear (⚙️) → **API Provider: OpenAI Compatible**
 2. **Base URL:** `http://127.0.0.1:8080/v1` · **API Key:** `not-needed` · **Model ID:** `coder-primary`
-3. **Context Window:** match the server's `-c` (e.g. `131072`–`262144`) · **Max Output Tokens:** `8192`
+3. **Context Window:** match the server's `-c` (e.g. `131072`–`262144`)
 4. Enable **Search-and-Replace** diff strategy; check **Supports Prompt Cache: Yes**
 5. Auto-approve: at least *read files/directories* to keep the loop moving.
 
-### 7.2 Continue.dev (chat + tab autocomplete)
-Copy `configs/continue-config.json` into `~/.continue/config.json` (merge with
-existing content). It routes chat/edit to `:8080` (`coder-primary`) and tab
-autocomplete to the sidecar on `:8081` (`autocomplete-model`, Phase 7).
-
-### 7.3 Other OpenAI-compatible clients (optional)
+### 7.2 Other OpenAI-compatible clients (optional)
 Any client that speaks the OpenAI-compatible API works with the same values:
 base URL `http://127.0.0.1:8080/v1`, model `coder-primary`, API key `not-needed`.
 For cache-friendly agent loops prefer settings that enable prompt caching and
@@ -260,6 +265,12 @@ fetches the upstream sources under gitignored `repos/`.
 
 ## 9. Phase 7: Autocomplete sidecar (optional)
 
+**Do you need a separate model for autocomplete?** Yes — deliberately. Tab
+completion fires on every keystroke and needs sub-100ms latency plus
+fill-in-the-middle (FIM) training; the 35B agent model offers neither, and
+serving autocomplete from it would also churn the prompt cache that makes
+agent loops fast. A small dedicated FIM model solves all three.
+
 A second small server provides fill-in-the-middle tab autocomplete without
 touching the main model's context:
 
@@ -269,7 +280,8 @@ touching the main model's context:
 ```
 VRAM note: 1.5B Q8_0 + `-ngl 99 -c 4096` uses ~2–3 GB. Run it alongside the
 main server only if you have headroom (e.g. main model at fewer layers), or on
-a second GPU. Continue.dev's `tabAutocompleteModel` in `configs/continue-config.json` already points at it.
+a second GPU. Any FIM-capable editor client can consume it (base URL
+`http://127.0.0.1:8081/v1`, model alias `autocomplete-model`).
 
 ---
 
@@ -306,7 +318,7 @@ Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/
 1. **Benchmark every claim** — greedy output hashes catch silent quality regressions.
 2. **Validate under realistic load** — short greedy benches passed a config that crashed under long-context sampled traffic.
 3. **Log every change** in `docs/performance/PROGRESS.md`; every failure gets an `F-xxx` number with raw evidence.
-4. **Keep escape hatches** — `HELPME_KV=baseline` must always restore known-good service.
+4. **Keep escape hatches** — `LLM_KV=baseline` must always restore known-good service.
 
 ---
 
@@ -320,7 +332,7 @@ Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/
 | Server 503 right after start | Model still loading — `/health` returns non-200 until ready; the launcher polls for 120 s |
 | First turn takes minutes | Normal: initial prefill of tool schemas + `.clinerules` (~13k tokens). Follow-ups are cached |
 | Slow decode at >60k context | Expected: ~49–62 tok/s sustained at 63k–153k ctx (latency-bound, not thermal). Reduce context or checkpoint the session |
-| OOM at max-speed + 256k | q4_0 KV + MTP is tight on 24 GB; use `HELPME_KV=baseline` for deep sessions (see `docs/performance/reports/`) |
+| OOM at max-speed + 256k | q4_0 KV + MTP is tight on 24 GB; use `LLM_KV=baseline` for deep sessions (see `docs/performance/reports/`) |
 
 Full failure records, benchmark tables, and diagrams: [`docs/performance/`](docs/performance/README.md).
 External resources & attribution: [`docs/RESOURCES.md`](docs/RESOURCES.md).

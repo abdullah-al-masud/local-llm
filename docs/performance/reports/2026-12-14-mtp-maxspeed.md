@@ -58,10 +58,10 @@ accept), deep **@262K = 76.2 tok/s (2.01×)**, `-bs` = +5–6% byte-identical, a
 
 ## The change
 
-`scripts/start_qwen4.sh` default flipped to max-speed; `HELPME_NOMTP=1` keeps the
-old baseline as a one-command escape hatch.
+`scripts/start_qwen4.sh` default flipped to max-speed; a legacy env escape hatch
+kept the old baseline one command away.
 
-| Flag | Baseline (`HELPME_NOMTP=1`) | **Max-speed (new default)** |
+| Flag | Baseline | **Max-speed (new default)** |
 |---|---|---|
 | KV cache | `-ctk q8_0 -ctv q8_0` | **`-ctk q4_0 -ctv q4_0`** |
 | Speculation | none | **`--spec-type draft-mtp --spec-draft-n-max 2`** |

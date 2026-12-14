@@ -24,18 +24,17 @@ cd /path/to/local-llm   # your clone of this repository
 
 **Fast path (no prompts):** for the daily Qwen 4 driver, pick model + speed mode via env:
 ```bash
-HELPME_MODEL=3 HELPME_KV=maxspeed ./scripts/start_server.sh   # Qwen4 max-speed (MTP n2 + q4_0 + -bs)
+LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh   # Qwen4 max-speed (MTP n2 + q4_0 + -bs)
 ```
 Or run `./scripts/start_server.sh` interactively (choose model `3`, then speed mode). Foreground (`Ctrl+C` to stop). Logs: `~/llama-server-mtp.log` (max-speed) / `~/llama-server.log` (baseline).
-Override context if needed: `HELPME_CTX=131072 ./scripts/start_server.sh`.
+Override context if needed: `LLM_CTX=131072 ./scripts/start_server.sh`.
 
 ### 2. Open VS Code & Work
 Open VS Code:
 ```bash
 code .
 ```
-- **Autonomous Agent (Cursor Composer alternative):** Click **Cline** on the sidebar. Type your prompt to create/edit files, run tests, and debug autonomously.
-- **Chat & Codebase Context (Copilot Chat alternative):** Click **Continue** on the sidebar or press `Ctrl+L`.
+- **Agent & Chat (Cursor Composer / Copilot Chat alternative):** Click **Cline** on the sidebar. Type your prompt to create/edit files, run tests, debug autonomously, or ask questions about the codebase.
 
 ### 3. Stop / Free VRAM for Training
 Press `Ctrl+C` in the server terminal. All 24 GB of VRAM is freed immediately for PyTorch/CUDA training.
@@ -78,8 +77,8 @@ cd /path/to/local-llm   # your clone of this repository
 
 | Action | Option A (Manual) | Option B (Service) |
 | :--- | :--- | :--- |
-| **Start** | `./scripts/start_server.sh` (interactive: model 1/2/3 + VRAM + speed mode; or `HELPME_MODEL=3 HELPME_KV=maxspeed` for no-prompts) | `./scripts/service_manager.sh start` |
+| **Start** | `./scripts/start_server.sh` (interactive: model 1/2/3 + VRAM + speed mode; or `LLM_MODEL=3 LLM_KV=maxspeed` for no-prompts) | `./scripts/service_manager.sh start` |
 | **Stop (Free VRAM)** | Press `Ctrl+C` in terminal | `./scripts/service_manager.sh stop` |
 | **Status Check** | Check open terminal | `./scripts/service_manager.sh status` |
 | **Change Model** | Select `1`, `2`, or `3` on launch | Edit model path in `configs/local-llm.service` |
-| **Change Context Size** | `HELPME_CTX=<tokens>` env var before launch | Edit `configs/local-llm.service` |
+| **Change Context Size** | `LLM_CTX=<tokens>` env var before launch | Edit `configs/local-llm.service` |

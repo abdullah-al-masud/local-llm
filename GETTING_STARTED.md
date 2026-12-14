@@ -109,6 +109,11 @@ Set the four variables to where things should live on **your** machine:
 
 > **Why SSD matters:** loading a ~30 GB model from an NVMe drive takes
 > seconds; from a spinning hard disk it can take many minutes, every start.
+>
+> **Where llama.cpp lives:** the build directory defaults to
+> `~/local-llm-bin/llama.cpp` inside your home directory (resolved by
+> `scripts/env.sh`) — no root-level `/home/local-llm-bin/` path is needed
+> anywhere.
 
 ---
 
@@ -168,6 +173,13 @@ The script asks which model to run and how much VRAM to use, then starts
 `llama-server`. When it reports the health check as OK, the API is live on
 `http://127.0.0.1:8080`.
 
+> **Speed modes come by default:** for the flagship Qwen4 the launcher
+> defaults to **`maxspeed`** — embedded MTP speculative decoding (+24–61%
+> faster replies) with nothing to configure. One caveat (failure record
+> F-002): at very deep contexts the draft-context cap can degrade to
+> baseline speed; for ultra-long sessions pick `baseline` in the menu (or
+> run `LLM_KV=baseline`).
+
 **Keep this terminal open** — the server runs in the foreground. To stop it
 later, press `Ctrl+C` (or from another terminal: `pkill -TERM -f llama-server`).
 
@@ -213,7 +225,6 @@ take time to load into VRAM).
 | API Key | `not-needed` (any text works; it is never checked) |
 | Model ID | `coder-primary` |
 | Context Window | match the server's `-c` value the launcher printed (e.g. `262144` for the flagship at full GPU offload) |
-| Max Output Tokens | `8192` |
 | Diff strategy | **Search and Replace** |
 | Supports Prompt Cache | **Yes** |
 
@@ -248,9 +259,8 @@ repository's docs and configure itself.
 |---|---|---|
 | Agent rules (`.clinerules/`) | Structured workflows, coding standards, skills | Copy `.clinerules/` into your project; see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §8 |
 | Tab autocomplete | A second tiny model (`:8081`) for instant completions | `scripts/start_autocomplete_server.sh` |
-| Continue.dev extension | Sidebar chat + `@codebase` search + autocomplete glue | `configs/continue-config.json` |
 | Auto-start at boot | Server runs as a systemd service | `configs/local-llm.service` + `scripts/service_manager.sh` |
-| Speed modes | Speculative decoding for +24–61% faster replies | `HELPME_KV=maxspeed` with `start_server.sh` |
+| Speed modes | Qwen4 already defaults to `maxspeed` (+24–61%); switch to `baseline` for ultra-deep sessions | `LLM_KV=baseline` with `start_server.sh` |
 
 ---
 

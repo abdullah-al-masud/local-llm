@@ -175,7 +175,7 @@ Ranked by (expected gain × confidence ÷ effort):
 | **Accuracy guardrail pipeline:** greedy-hash equality vs baseline, KL-divergence check, needle-in-haystack, small code eval — every speed change gated | freetoken-mtp + megakernel prove exactness achievable; turboquant shows 2-bit KV = measurable loss |
 | **VRAM budget framework:** weights + KV + activation buffer, recomputed on every model swap | README §2 math; reusable as a script |
 | **Toolchain currency as a repeatable procedure:** fetch master → rebuild → re-verify (new archs like `qwen4` pre-tokenizer *require* new builds) | Phase-2 build steps; generalize into `scripts/rebuild_llamacpp.sh` |
-| **Parameterized launch profiles:** one script template + env overrides (`HELPME_CTX`, `MTP_STEPS`, model path) | start_qwen4.sh pattern; freetoken-mtp's profile table |
+| **Parameterized launch profiles:** one script template + env overrides (`LLM_CTX`, `MTP_STEPS`, model path) | start_qwen4.sh pattern; freetoken-mtp's profile table |
 | **Evaluation-first adoption:** no optimization lands without A/B numbers on our own workload | Every Tier-1 repo's methodology |
 
 ### Transition watchlist (A → B candidates)
@@ -266,8 +266,8 @@ a **fixed 512 MiB KV cache** — on top of the baseline's 23.5 GiB idle usage
   (~124 t/s decode short-ctx, ~117 t/s prefill_med).
 - Baseline decode at 85–103k ctx is **unmeasured** — required for a fair
   ngram-mod/MTP verdict at realistic agent-session lengths.
-- Launcher (`scripts/start_qwen4.sh`): `HELPME_MTP=1` (MTP, blocked @256k/24GB),
-  `HELPME_NGRAM=1` (ngram-mod), VRAM-free wait loop, per-mode log files.
+- Launcher (`scripts/start_qwen4.sh`, since merged into `start_server.sh`): MTP
+  and ngram-speculation toggles, VRAM-free wait loop, per-mode log files.
 - An unidentified client drove heavy traffic during testing (task-id flood,
   ~34/s creations vs 22 launches, no visible TCP in lsof) — likely user
   tooling; controlled benchmarks need that session paused.

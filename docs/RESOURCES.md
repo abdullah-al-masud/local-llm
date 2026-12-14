@@ -26,7 +26,6 @@ weights are downloaded to `$LOCAL_LLM_MODEL_DIR` by `scripts/download_models.sh`
 | Hugging Face Hub CLI (`hf`) | https://github.com/huggingface/huggingface_hub | Model downloads (`hf download`) |
 | `unslothai/unsloth` | https://github.com/unslothai/unsloth | Dynamic quantization tooling (UD-IQ4_XS quants) |
 | Cline | https://github.com/cline/cline | Primary VS Code agent (OpenAI-compatible provider) |
-| Continue.dev | https://github.com/continuedev/continue | Chat + tab autocomplete (`configs/continue-config.json`) |
 
 ## 3. Agent rules & workflows (sources for `.clinerules/`)
 

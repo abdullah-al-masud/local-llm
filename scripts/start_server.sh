@@ -17,14 +17,11 @@
 #   baseline for deep sessions or upgrade llama.cpp. See docs/performance/.
 #
 # Env overrides (skip prompts / script it):
-#   HELPME_MODEL=3                     model non-interactively (1/2/3)
-#   HELPME_VRAM=22                     target VRAM GB (skip prompt)
-#   HELPME_KV=baseline|maxspeed|ngram  Qwen4 speed mode (default maxspeed)
-#   HELPME_CTX=131072                  override context window
-#   HELPME_MTP_DRAFTS=2                MTP draft count
-#   HELPME_MONITOR=0                   disable the live metrics monitor
-#   HELPME_MONITOR_INTERVAL=2          metrics poll interval in seconds
-#   (legacy) HELPME_NOMTP=1 / HELPME_NGRAM=1 map to HELPME_KV baseline/ngram
+#   LLM_MODEL=3                     model non-interactively (1/2/3)
+#   LLM_VRAM=22                     target VRAM GB (skip prompt)
+#   LLM_KV=baseline|maxspeed|ngram  Qwen4 speed mode (default maxspeed)
+#   LLM_CTX=131072                  override context window
+#   LLM_MTP_DRAFTS=2                MTP draft count
 # ==============================================================================
 set -euo pipefail
 
@@ -60,14 +57,7 @@ if pgrep -f llama-server >/dev/null 2>&1; then
 fi
 
 # ---- Qwen4 speed-mode resolution (merged from start_qwen4.sh) ----
-# Legacy env mapping: HELPME_NOMTP/HELPME_NGRAM -> HELPME_KV
-if [ -z "${HELPME_KV:-}" ]; then
-    if [ "${HELPME_NOMTP:-0}" = "1" ]; then KV_MODE="baseline"
-    elif [ "${HELPME_NGRAM:-0}" = "1" ]; then KV_MODE="ngram"
-    else KV_MODE="maxspeed"; fi
-else
-    KV_MODE="${HELPME_KV}"
-fi
+KV_MODE="${LLM_KV:-maxspeed}"
 
 KV="q8_0"          # KV cache type (q8_0 baseline/ngram, q4_0 maxspeed)
 SPEC_ARGS=()       # speculative-decoding flags
@@ -82,12 +72,12 @@ echo "Select model to run:"
 echo "1) Qwen 2.5 Coder 32B Instruct (Default daily driver agent)"
 echo "2) DeepSeek R1 Distill Qwen 32B (Deep reasoning & thinking model)"
 echo "3) ${QWEN4_DESC}"
-if [ -z "${HELPME_MODEL:-}" ]; then
+if [ -z "${LLM_MODEL:-}" ]; then
     read -rp "Choice [1-3, default: 3]: " model_choice
     model_choice="${model_choice:-3}"
 else
-    model_choice="${HELPME_MODEL}"
-    echo "[*] Model (HELPME_MODEL): ${model_choice}"
+    model_choice="${LLM_MODEL}"
+    echo "[*] Model (LLM_MODEL): ${model_choice}"
 fi
 
 if [ "$model_choice" = "2" ]; then
@@ -100,7 +90,7 @@ if [ "$model_choice" = "2" ]; then
 elif [ "$model_choice" = "3" ]; then
     ACTIVE_MODEL="${MODEL_QWEN4}"
     MODEL_ALIAS="qwen4-35b-a3b,qwen4"
-    # 256k context default (hybrid linear attention); override with HELPME_CTX
+    # 256k context default (hybrid linear attention); override with LLM_CTX
     MAX_CTX=262144
     TOTAL_LAYERS=40
     IS_QWEN4=1
@@ -119,9 +109,9 @@ if [ ! -f "${ACTIVE_MODEL}" ]; then
     exit 1
 fi
 
-# ---- Qwen4 speed mode: interactive prompt (skipped if HELPME_KV set or non-tty) ----
+# ---- Qwen4 speed mode: interactive prompt (skipped if LLM_KV set or non-tty) ----
 if [ "${IS_QWEN4}" = "1" ]; then
-    if [ -z "${HELPME_KV:-}" ] && [ -t 0 ]; then
+    if [ -z "${LLM_KV:-}" ] && [ -t 0 ]; then
         echo ""
         echo "Qwen4 speed mode:"
         echo "  1) baseline  (q8_0 KV, no speculation)   - stable, ~120 tok/s"
@@ -144,25 +134,25 @@ if [ "${IS_QWEN4}" = "1" ]; then
         ngram)
             KV="q8_0"
             SPEC_ARGS+=(--spec-type ngram-mod)
-            SPEC_ARGS+=(--spec-ngram-mod-n-max "${HELPME_NGRAM_NMAX:-64}")
-            SPEC_ARGS+=(--spec-ngram-mod-n-min "${HELPME_NGRAM_NMIN:-48}")
-            SPEC_ARGS+=(--spec-ngram-mod-n-match "${HELPME_NGRAM_NMATCH:-24}")
+            SPEC_ARGS+=(--spec-ngram-mod-n-max "${LLM_NGRAM_NMAX:-64}")
+            SPEC_ARGS+=(--spec-ngram-mod-n-min "${LLM_NGRAM_NMIN:-48}")
+            SPEC_ARGS+=(--spec-ngram-mod-n-match "${LLM_NGRAM_NMATCH:-24}")
             LOG="${LOG_DIR}/llama-server-ngram.log"
             echo "[*] Qwen4 mode: NGRAM (ngram-mod, q8_0 KV)."
             ;;
         *)
             KV="q4_0"
             SPEC_ARGS+=(--spec-type draft-mtp)
-            SPEC_ARGS+=(--spec-draft-n-max "${HELPME_MTP_DRAFTS:-2}")
-            SPEC_ARGS+=(--ubatch-size "${HELPME_MTP_UBATCH:-256}")
-            SPEC_ARGS+=(--batch-size "${HELPME_MTP_BATCH:-1024}")
-            SPEC_ARGS+=(--spec-draft-n-ubatch "${HELPME_MTP_DRAFT_UBATCH:-64}")
+            SPEC_ARGS+=(--spec-draft-n-max "${LLM_MTP_DRAFTS:-2}")
+            SPEC_ARGS+=(--ubatch-size "${LLM_MTP_UBATCH:-256}")
+            SPEC_ARGS+=(--batch-size "${LLM_MTP_BATCH:-1024}")
+            SPEC_ARGS+=(--spec-draft-n-ubatch "${LLM_MTP_DRAFT_UBATCH:-64}")
             SPEC_ARGS+=(--spec-draft-sampling greedy)
             BS_ARGS=(-bs)
             LOG="${LOG_DIR}/llama-server-mtp.log"
-            echo "[*] Qwen4 mode: MAX-SPEED (MTP n-max=${HELPME_MTP_DRAFTS:-2}, q4_0 KV, -bs)."
+            echo "[*] Qwen4 mode: MAX-SPEED (MTP n-max=${LLM_MTP_DRAFTS:-2}, q4_0 KV, -bs)."
             echo "[*]   WARNING: MTP draft ctx OOMs at ~130k depth on b13185 (F-002)."
-            echo "[*]   baseline instead: re-run, pick mode 1, or set HELPME_KV=baseline."
+            echo "[*]   baseline instead: re-run, pick mode 1, or set LLM_KV=baseline."
             ;;
     esac
 fi
@@ -178,12 +168,12 @@ echo "How much GPU VRAM (in GB) would you like to allocate to this LLM?"
 echo "  - Enter '0' for CPU-only (0 GB VRAM, 100% in System RAM)"
 echo "  - Enter a number between 4 and 23 (e.g. 8, 10, 12, 16, 22)"
 echo "  - Press Enter to use current free memory safe default (${FREE_VRAM_GB} GB)"
-if [ -z "${HELPME_VRAM:-}" ]; then
+if [ -z "${LLM_VRAM:-}" ]; then
     read -rp "Target VRAM (GB) [default: ${FREE_VRAM_GB}]: " TARGET_VRAM_GB
     TARGET_VRAM_GB="${TARGET_VRAM_GB:-$FREE_VRAM_GB}"
 else
-    TARGET_VRAM_GB="${HELPME_VRAM}"
-    echo "[*] Target VRAM (HELPME_VRAM): ${TARGET_VRAM_GB} GB"
+    TARGET_VRAM_GB="${LLM_VRAM}"
+    echo "[*] Target VRAM (LLM_VRAM): ${TARGET_VRAM_GB} GB"
 fi
 
 if ! [[ "${TARGET_VRAM_GB}" =~ ^[0-9]+$ ]]; then
@@ -209,8 +199,8 @@ else
     echo "[*] Mode: Dynamic Hybrid. ${GPU_LAYERS}/${TOTAL_LAYERS} layers, ${CONTEXT_SIZE} ctx."
 fi
 
-# Optional context override, e.g.: HELPME_CTX=131072 ./scripts/start_server.sh
-CONTEXT_SIZE="${HELPME_CTX:-${CONTEXT_SIZE}}"
+# Optional context override, e.g.: LLM_CTX=131072 ./scripts/start_server.sh
+CONTEXT_SIZE="${LLM_CTX:-${CONTEXT_SIZE}}"
 
 echo "================================================================="
 echo "[*] Launching llama-server:"
@@ -228,7 +218,7 @@ echo "================================================================="
 # ---- VRAM-free wait (merged from start_qwen4.sh): prevents 'failed to fit
 # params' aborts when restarting quickly after a stop (23+ GB frees slowly). ----
 VRAM_FREE_MIB=2000
-VRAM_WAIT_S="${HELPME_VRAM_WAIT:-180}"
+VRAM_WAIT_S="${LLM_VRAM_WAIT:-180}"
 _elapsed=0
 while [ "${_elapsed}" -lt "${VRAM_WAIT_S}" ]; do
     USED=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null || echo 999999)
@@ -334,9 +324,9 @@ echo "[*] Server running in foreground. Press Ctrl+C to stop."
 echo "[*] Live log (from another terminal):  tail -f ${LOG}"
 
 # ---- Live metrics monitor: one updating line while the server runs ----
-MONITOR_INTERVAL="${HELPME_MONITOR_INTERVAL:-2}"
+MONITOR_INTERVAL="${LLM_MONITOR_INTERVAL:-2}"
 MON_PID=""
-if [ "${HELPME_MONITOR:-1}" != "0" ] && [ "${MONITOR_INTERVAL}" != "0" ]; then
+if [ "${LLM_MONITOR:-1}" != "0" ] && [ "${MONITOR_INTERVAL}" != "0" ]; then
     monitor_metrics "${MONITOR_INTERVAL}" &
     MON_PID=$!
     # shellcheck disable=SC2064

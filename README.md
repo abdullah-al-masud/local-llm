@@ -5,10 +5,9 @@ zero API cost, full code privacy, no rate limits.
 
 This repository is a complete, reproducible workstation setup:
 **Qwen4-35B-A3B (35B MoE, 3B active) served by llama.cpp on a single RTX 3090 Ti
-(24 GB VRAM)**, wired into VS Code agents — **Cline** as the primary agent,
-**Continue.dev** for sidebar chat and tab autocomplete — plus a curated
-`.clinerules/` framework, the benchmarking harness, performance research, and
-a llama.cpp patch that make deep-context agent loops fast and stable.
+(24 GB VRAM)**, wired into VS Code agents — **Cline** as the primary agent —
+plus a curated `.clinerules/` framework, the benchmarking harness, performance
+research, and a llama.cpp patch that make deep-context agent loops fast and stable.
 
 > **Hardware reference target:** NVIDIA RTX 3090 Ti 24 GB · Intel i7-12700K · 64 GB RAM · NVMe SSD · Ubuntu/Debian Linux.
 > The setup degrades gracefully: smaller GPUs use fewer offloaded layers (the launcher asks for a VRAM budget).
@@ -23,9 +22,9 @@ a llama.cpp patch that make deep-context agent loops fast and stable.
 | **Inference engine** | llama.cpp built from source with `GGML_CUDA_FA_ALL_QUANTS=ON` (FlashAttention for all KV quants), q8_0 KV cache baseline (`-ctk/-ctv q8_0`), `--cache-prompt` prefix caching, `-np 1` | `scripts/install_llama_cpp.sh` |
 | **Engine patch** | MTP draft-context cap + graceful degradation at deep context (fixes failure **F-002**: `failed to process speculative batch` OOM); tunable via `LLAMA_MTP_DRAFT_CTX` without rebuilding | `patches/llama-cpp-mtp-draft-ctx-cap.patch`, `patches/README.md` |
 | **Speed modes** | One launcher, three Qwen4 modes: `baseline` (q8_0 KV, stable ~120–134 tok/s), `maxspeed` (embedded MTP n2 + q4_0 KV + `-bs`, +24–61% decode), `ngram` (ngram-mod speculation, VRAM-neutral) | `scripts/start_server.sh`, `scripts/switch_mtp.sh` |
-| **Autocomplete sidecar** | Qwen2.5-Coder-1.5B FIM server on `:8081` for instant tab completion | `scripts/start_autocomplete_server.sh` |
+| **Autocomplete sidecar** | Yes, a **separate** model on purpose: Qwen2.5-Coder-1.5B FIM server on `:8081` for instant tab completion — sub-100ms latency without churning the agent's prompt cache. Optional (~2–3 GB VRAM) | `scripts/start_autocomplete_server.sh` |
 | **Agent framework** | 11 `.clinerules` rule files + workflows (AI-DLC, PR review, CI/CD) + skills (audit, diagnose, tests, design patterns, explain) — ~13k tokens, cache-friendly static prefix; assembled from community repos | `.clinerules/` |
-| **Client configs** | Ready-made Continue.dev configuration + systemd unit template; Cline is configured step-by-step in the guides | `configs/` |
+| **Client configs** | systemd unit template + optional backup client configuration; Cline is configured step-by-step in the guides | `configs/` |
 | **Measurement harness** | A/B benchmark suite with greedy output-hash guardrails, server-side timings, `--compare`; GPU thermal logger; persistent progress/failure records | `scripts/bench_llm.py`, `scripts/benchmark.sh`, `scripts/gpu_thermal_logger.sh`, `docs/performance/` |
 | **Research** | 450-line survey of inference-speedup repos/techniques for this exact model class + GPU, with verdicts and a retry ladder | `RESEARCH_INFERENCE_SPEEDUPS.md`, `docs/RESOURCES.md` |
 
@@ -72,7 +71,7 @@ $EDITOR config.env
 # 5. Serve (OpenAI-compatible API on :8080)
 ./scripts/start_server.sh           # interactive: model + VRAM + speed mode
 #   or non-interactive:
-HELPME_MODEL=3 HELPME_KV=baseline ./scripts/start_server.sh
+LLM_MODEL=3 LLM_KV=baseline ./scripts/start_server.sh
 
 # 6. Verify
 ./scripts/test_server.sh
@@ -95,7 +94,7 @@ local-llm/
 ├── RESEARCH_INFERENCE_SPEEDUPS.md ← optimization research + verdicts
 ├── config.env.example           ← copy to config.env (gitignored) for your paths
 ├── .clinerules/                 ← agent rules, workflows & skills (the deliverable)
-├── configs/                     ← Continue.dev config + systemd unit template
+├── configs/                     ← systemd unit template + backup client config
 ├── scripts/                     ← build, download, launch, benchmark, service tooling
 │   └── env.sh                   ← shared portable-path resolver used by all scripts
 ├── patches/                     ← local patches to external projects (llama.cpp MTP cap)

@@ -15,7 +15,7 @@
 VRAM allocation), then **deleted `start_qwen4.sh`**. `start_server.sh` now offers
 a Qwen4 speed-mode prompt (baseline / maxspeed / ngram) plus the already-running
 guard, VRAM-free wait, `curl -sf` health check, and per-mode logging. Env overrides
-(`HELPME_MODEL`, `HELPME_KV`, `HELPME_VRAM`, `HELPME_CTX`) allow non-interactive use.
+(`LLM_MODEL`, `LLM_KV`, `LLM_VRAM`, `LLM_CTX`) allow non-interactive use.
 
 **Why:** the user prefers `start_server.sh`'s flexibility (model choice, RAM
 assignment) and wanted a single launcher. Also fixed stale docs that referenced the
@@ -34,8 +34,8 @@ FULL_SETUP_GUIDE, MODEL_SELECTION_MATRIX. The max-speed config still carries the
 
 **What changed:** `scripts/start_qwen4.sh` default switched from baseline
 (q8_0, no MTP) to **max-speed: MTP n-max 2 + q4_0 KV + `-bs`** @ 256k. Added
-`HELPME_NOMTP=1` / `HELPME_NGRAM=1` escape hatches; fixed the stale "MTP blocked
-at 256k" header note.
+legacy no-MTP / ngram env escape hatches (since removed); fixed the stale "MTP
+blocked at 256k" header note.
 
 **Why / source:** the session-2 revision in
 [`RESEARCH_INFERENCE_SPEEDUPS.md`](../../RESEARCH_INFERENCE_SPEEDUPS.md) showed
