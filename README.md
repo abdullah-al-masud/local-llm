@@ -175,12 +175,14 @@ runbook ([DAILY_WORKFLOW.md](DAILY_WORKFLOW.md)).
 
 | Run | Model | Date | Context (tokens) | Short Q&A - decode (tok/s) | Short Q&A - first token (s) | Code gen - decode (tok/s) | Code gen - first token (s) | Long prompt (~2-3k tok) - cold prefill (tok/s) | Peak VRAM (GiB) |
 |---|---|---|---|---|---|---|---|---|---|
-| qwen4-35b-a3b-ud-iq4_xs | qwen4-35b-a3b | 2026-12-15 19:41 | 16384 | 132.7 | 1.92 | 134.8 | 2.27 | 124.3 | 19.4 |
-| qwen4-35b-a3b-ud-iq3_s | qwen4-35b-a3b | 2026-12-15 19:44 | 16384 | 132.1 | 2.14 | 134.6 | 2.49 | 120.1 | 17.4 |
-| deepseek-r1-distill-qwen-32b | deepseek-r1-distill-qwen-32b | 2026-12-15 19:33 | 16384 | 41.1 | 0.12 | 40.9 | 0.12 | 1175.1 | 21.2 |
-| qwen2.5-coder-32b-instruct | qwen2.5-coder-32b-instruct | 2026-12-15 19:36 | 16384 | 41.0 | 0.07 | 41.0 | 0.07 | 1473.2 | 21.2 |
-| qwen3.8-27b-ud-q4_k_m | qwen3.8-27b-ud-q4_k_m | 2026-12-15 19:38 | 16384 | 50.2 | 0.24 | 50.0 | 0.16 | 1260.2 | 15.9 |
-| qwen2.5-coder-1.5b-instruct-q8_0 | qwen2.5-coder-1.5b-instruct-q8_0 | 2026-12-15 19:34 | 16384 | 314.1 | 0.02 | 320.4 | 0.01 | 15029.9 | 2.6 |
+| qwen4-35b-a3b-ud-iq3_s-mtp | qwen4-35b-a3b | 2026-12-15 21:55 | 16384 | 171.8 | 0.18 | 218.2 | 0.12 | 1887.6 | 17.8 |
+| qwen4-35b-a3b-ud-iq4_xs-mtp | qwen4-35b-a3b | 2026-12-15 21:51 | 16384 | 161.6 | 0.17 | 216.9 | 0.11 | 1925.4 | 19.9 |
+| qwen4-35b-a3b-ud-iq3_s-baseline | qwen4-35b-a3b | 2026-12-15 21:54 | 16384 | 130.0 | 2.08 | 135.4 | 2.45 | 117.6 | 17.4 |
+| qwen4-35b-a3b-ud-iq4_xs-baseline | qwen4-35b-a3b | 2026-12-15 21:51 | 16384 | 129.6 | 1.94 | 134.1 | 2.33 | 126.8 | 19.4 |
+| qwen2.5-coder-32b-instruct-baseline | qwen2.5-coder-32b-instruct | 2026-12-15 21:45 | 16384 | 40.9 | 0.07 | 41.0 | 0.07 | 1456.7 | 21.2 |
+| deepseek-r1-distill-qwen-32b-baseline | deepseek-r1-distill-qwen-32b | 2026-12-15 21:43 | 16384 | 40.1 | 0.10 | 40.1 | 0.14 | 1144.9 | 21.2 |
+| qwen3.8-27b-ud-q4_k_m-baseline | qwen3.8-27b-ud-q4_k_m | 2026-12-15 21:48 | 16384 | 50.1 | 0.26 | 50.0 | 0.16 | 1283.5 | 16.0 |
+| qwen2.5-coder-1.5b-instruct-q8_0-baseline | qwen2.5-coder-1.5b-instruct-q8_0 | 2026-12-15 21:43 | 16384 | 312.9 | 0.01 | 319.8 | 0.01 | 12219.5 | 2.6 |
 
 > Generated from `benchmarks/results/benchmark_summary_presentation.csv` by `scripts/update_readme_benchmarks.py` — do not edit between the markers; refresh with `python3 scripts/bench_summary.py --presentation && python3 scripts/update_readme_benchmarks.py`.
 
