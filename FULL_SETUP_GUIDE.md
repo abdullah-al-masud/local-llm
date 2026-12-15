@@ -217,7 +217,7 @@ curl -s http://127.0.0.1:8080/slots | python3 -m json.tool   # slot state
 ```
 
 ### 6.4 Understanding the first-turn delay
-The first message ingests Cline's tool schemas + all `.clinerules` (~13k tokens):
+The first message ingests Cline's tool schemas + all `.clinerules` (after the 2026-12-16 slim-down: 5 rule files ≈1k tokens + 7 enabled MCP servers; previously ~47 KB of rules + 113+ MCP servers):
 minutes on first prefill, then **sub-second** follow-ups because `--cache-prompt`
 keeps the static prefix in VRAM. Keep rules/config static across a session —
 editing them mid-session invalidates the cache.
@@ -248,9 +248,10 @@ a diff/search-replace edit format (e.g. aider's `cache-prompts: true`,
 
 ## 8. Phase 6: Install the .clinerules framework
 
-`.clinerules/` in this repo is the assembled, cache-friendly ruleset (11 rule
-files + `workflows/` + `skills/`), derived from community sources attributed in
-[docs/RESOURCES.md](docs/RESOURCES.md).
+`.clinerules/` in this repo is the assembled, cache-friendly ruleset (5 slim rule
+files + on-demand `workflows/` + `skills/`), slimmed on 2026-12-16 to cut
+per-prompt overhead; originals are preserved in `repos/cline-rules/`. Derived
+from community sources attributed in [docs/RESOURCES.md](docs/RESOURCES.md).
 
 To use it in your own project:
 ```bash
@@ -258,7 +259,7 @@ cp -r /path/to/local-llm/.clinerules /path/to/your-project/
 ```
 Guidance:
 - Keep the ruleset **identical across sessions** so the prompt-cache prefix stays valid.
-- The full static prefix (~13k tokens) is ingested once; `--cache-prompt` makes every later turn cheap.
+- The static prefix (rule files + enabled MCP tool schemas) is ingested once; `--cache-prompt` makes every later turn cheap. Fewer enabled MCP servers = smaller prefix = faster first turn (see `docs/agent-toolkit.md`).
 - Prefer editing rules between sessions, not during one.
 
 Optional reference clones (not required): `./scripts/clone_reference_repos.sh`
@@ -344,7 +345,7 @@ Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/
 | `failed to fit params` on restart | VRAM not freed yet — the launcher waits automatically; or `pkill -TERM -f llama-server` and retry |
 | `failed to process speculative batch` in MTP mode | F-002: draft ctx exhausted. With the patch it degrades gracefully; without it, rebuild patched or lower `LLAMA_MTP_DRAFT_CTX` (65536 → 32768) |
 | Server 503 right after start | Model still loading — `/health` returns non-200 until ready; the launcher polls for 120 s |
-| First turn takes minutes | Normal: initial prefill of tool schemas + `.clinerules` (~13k tokens). Follow-ups are cached |
+| First turn takes minutes | Normal: initial prefill of tool schemas + `.clinerules`. Follow-ups are cached. (If it regresses, check how many MCP servers are enabled — see `docs/agent-toolkit.md`.) |
 | Slow decode at >60k context | Expected: ~49–62 tok/s sustained at 63k–153k ctx (latency-bound, not thermal). Reduce context or checkpoint the session |
 | OOM at max-speed + 256k | q4_0 KV + MTP is tight on 24 GB; use `LLM_KV=baseline` for deep sessions (see `docs/performance/reports/`) |
 

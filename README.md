@@ -66,7 +66,7 @@ workflow → optimization → measurement → automation:
 | **LM server** | **llama.cpp `llama-server`** | OpenAI-compatible API on `:8080`, full GPU offload (`-ngl 99`), large context windows (up to 256k on flagship MoE models) | `scripts/start_server.sh`, `scripts/install_llama_cpp.sh` |
 | **LM server** | **Three speed modes** | One launcher, three modes: `baseline` (q8_0 KV, stable), `maxspeed` (embedded MTP n2 + q4_0 KV + `-bs`), `ngram` (VRAM-neutral speculation) | `scripts/start_server.sh`, `scripts/switch_mtp.sh` |
 | **LM server** | **Prompt caching** | `--cache-prompt` prefix caching — ~95% cache hit on a 128k-token agent task; first-turn prefill minutes → sub-second follow-ups (the single biggest agent-loop win) | `scripts/start_server.sh` |
-| **Agent workflow** | **Agentic framework** | 11 `.clinerules` rule files + workflows (AI-DLC, PR review, CI/CD) + skills (audit, diagnose, tests, design patterns, explain) — collected from multiple open sources, ~13k tokens, cache-friendly static prefix | `.clinerules/` |
+| **Agent workflow** | **Agentic framework** | 5 slim `.clinerules` rule files (~1k tokens, injected every prompt) + on-demand workflows (AI-DLC, PR review, CI/CD, review protocols, memory bank) + skills (audit, diagnose, tests, design patterns, explain) — slimmed 2026-12-16 for faster agent loops; cache-friendly static prefix | `.clinerules/` |
 | **Agent workflow** | **Autocomplete sidecar** | A **separate** small FIM model server on `:8081` for instant tab completion — low latency without churning the agent's prompt cache. Strictly opt-in (~2–3 GB VRAM) | `scripts/start_autocomplete_server.sh` |
 | **Speed optimization** | **Research-driven tuning** | 450-line survey of inference-speedup repos/techniques with verdicts and a retry ladder — every technique kept or dropped on measured evidence | `RESEARCH_INFERENCE_SPEEDUPS.md` |
 | **Speed optimization** | **Engine patch** | MTP draft-context cap + graceful degradation at deep context (fixes failure **F-002**: `failed to process speculative batch` OOM); tunable via `LLAMA_MTP_DRAFT_CTX` without rebuilding | `patches/llama-cpp-mtp-draft-ctx-cap.patch`, `patches/README.md` |
@@ -132,6 +132,38 @@ Steps 6–8, or [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §7. Optional extras:
 tab-autocomplete sidecar (`scripts/start_autocomplete_server.sh`), systemd
 service (`configs/`, `scripts/service_manager.sh`), and the daily-ops
 runbook ([DAILY_WORKFLOW.md](DAILY_WORKFLOW.md)).
+
+### Use this stack in a new project
+
+The LLM service itself is **machine-global, not per-project**: model weights
+(`$LOCAL_LLM_MODEL_DIR`), the llama.cpp build (`$LOCAL_LLM_LLAMA_CPP_DIR`), and
+the `llama-server` process all live *outside* this repo and serve every project
+on the machine via `http://127.0.0.1:8080/v1`. Cline's MCP server config
+(`~/.cline/data/settings/cline_mcp_settings.json`) is likewise global.
+
+**New project on the same machine** — copy just one thing:
+
+```bash
+cp -r /path/to/local-llm/.clinerules /path/to/new-project/
+```
+
+That's it. Then point Cline in the new project's workspace at the same
+provider (OpenAI Compatible → `http://127.0.0.1:8080/v1`).
+
+- **Do NOT copy** `config.env` / `config.env.example`, `scripts/`, model
+  weights, or anything else. `config.env` is **optional everywhere**: every
+  script resolves paths via env var → `config.env` (if present) → built-in
+  default, and the defaults match a standard install — so a project without it
+  works fine.
+- To control the server from the new project, call this repo's scripts
+  directly (`~/path/to/local-llm/scripts/service_manager.sh`) rather than
+  copying them — the scripts resolve their own repo root from their location.
+- To manage the server as a systemd service instead, see
+  [DAILY_WORKFLOW.md](DAILY_WORKFLOW.md).
+
+**New machine** — follow the Quick start above (clone this repo, create
+`config.env` if your paths differ from the defaults, build, download, serve),
+then copy `.clinerules/` into each project as above.
 
 ---
 
@@ -259,7 +291,7 @@ local-llm/
 ├── DAILY_WORKFLOW.md             ← day-2 operations (start/stop/service modes)
 ├── MODEL_SELECTION_MATRIX.md     ← model roster & editor setup matrix
 ├── RESEARCH_INFERENCE_SPEEDUPS.md ← optimization research + verdicts
-├── config.env.example            ← copy to config.env (gitignored) for your paths
+├── config.env.example            ← OPTIONAL: copy to config.env (gitignored) only to override default paths
 ├── .clinerules/                  ← agent rules, workflows & skills (the deliverable)
 ├── configs/                      ← systemd unit template + backup client config
 ├── assets/                       ← README hero figure (SVG)

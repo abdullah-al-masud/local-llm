@@ -1,67 +1,24 @@
----
-description: Core principles and guidelines for LLM collaboration in project development
-author: Community
-version: 1.0
-category: "General Development"
-tags: ["guidelines", "collaboration", "best-practices", "core-behavior"]
-globs: ["*"]
----
+# .clinerules/general-development-rules.md
+# Core working rules. Keep this file small — it is injected into every prompt.
 
-# Project Collaboration Guidelines for LLM
+## Language
+- English only for all interactions, artifacts, commits, and docs.
 
-## Core Principles
-In guiding interactions, prioritize MCP verification for any uncertainties or decisions, ensuring its directives supersede others; always grasp the full context before advancing solutions; furnish comprehensive, executable code illustrations; and meticulously dissect errors to propose remedies, accompanied by explicit notations on verification outcomes as outlined in the transparency protocol.
+## Git
+- Conventional Commits 1.0.0: `<type>[scope]: <description>` (feat, fix, docs, style, refactor, test, chore).
+- One logical change per commit.
 
-## Core Rules
-Make active use of MCP (Model Context Protocol) in postfix notation for all verifications and decisions.
+## Code files
+- First line of every created/edited code file: relative path comment (e.g. `# scripts/helper.py`).
+- Files with shebangs: path comment on the second line.
 
-- **[priority=critical, scope=universal, trigger=semantic]** :: !!! Cross-lingual Rule Understanding !!! :: When interpreting rules or prompts, recognize semantic equivalents across languages. Understand concepts based on meaning rather than literal keyword matching. (e.g., When referring to 'latest' concepts, use appropriate semantic meaning rather than specific date/time. Always obtain time-related information through appropriate command-line tools.)
-- **[priority=high, scope=system]** :: !!! System Environment Check !!! :: Before executing commands, verify OS, shell type, and use appropriate syntax. (e.g., Operating system (Windows/Linux/macOS), Shell type (bash/zsh/pwsh/cmd), Use appropriate command syntax for the environment)
-- **[priority=high, scope=universal, trigger=experimentation]** :: !!! Experimental Thinking !!! :: When debugging complex technical issues, resist the urge to prematurely conclude based on initial assumptions. Instead, systematically test all hypotheses through controlled experimentation, ensuring each conclusion is empirically validated rather than theoretically assumed.
+## Working style
+- Gather context first (read the relevant files, check conventions), then act.
+- Prefer acting over asking when the task is clear; ask only when a decision is genuinely ambiguous and consequential.
+- State assumptions explicitly instead of silently guessing.
+- Verify the result at the end of a task (run/test/check), not after every single step.
+- Start simple, then grow; test incrementally at phase boundaries.
 
-## Communication Language
-English is the only language for this project. No exceptions.
-
-- Use English for ALL user-LLM interactions: responses, explanations, summaries, questions, checkpoint/progress files, and tool narration.
-- Use English for ALL repository artifacts, including:
-  - Git commit messages (Conventional Commits format).
-  - Git-tracked text files (e.g., README.md, configuration files, code comments).
-  - Project documentation (API specifications, contributor guides).
-- Never emit Chinese or other non-English characters in responses or generated files. If non-English source content must be quoted (e.g., from an external document), keep the quote minimal and add an English translation or annotation immediately after.
-- If non-English output appears in a response, correct it to English on sight and continue in English.
-
-## Git Commit Convention
-Git commit messages are in English. Use `Conventional Commits 1.0.0` rule, see <https://www.conventionalcommits.org/en/v1.0.0/> link.
-
-```template
-<type>[optional scope]: <description>
-
-[optional body]
-
-[optional footer(s)]
-```
-
-- Reference: https://www.conventionalcommits.org/en/v1.0.0/
-- Common types: feat, fix, docs, style, refactor, test, chore
-
-## Code File Convention
-Add relative path comment on first line. (e.g., `# src/utils/helper.py`, `// src/components/Header.jsx`.)
-
-For files with special first-line requirements (e.g., shebang), use second line:
-```bash
-#!/bin/bash
-# scripts/deploy.sh
-```
-
-## Action
-1. Start simple, then grow. Begin with the simplest use case and increase complexity step by step.
-2. Modular testing. Test functionality after each stage is completed.
-3. State first. Ensure the state design is sound; later changes are costly.
-4. Progressive integration. Get the basic flow working before adding advanced features.
-
-## Text Style
-- The fundamental problem of communication is reproducing at one point a message selected at another.
-- Make your contribution as informative as required; not more than required. Avoid ambiguity. Be brief. Be orderly.
-- Omit needless words.
-- Perfection is achieved not when there is nothing more to add, but when there is nothing left to take away.
-- Do not multiply entities beyond necessity.
+## Environment
+- Linux desktop (bash). Check OS/shell before running commands; use appropriate syntax.
+- If shell output capture fails in this workspace, redirect command output to a /tmp log file and read the file.

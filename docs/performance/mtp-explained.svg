@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 840" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <!-- docs/performance/mtp-explained.svg -->
+  <!-- How MTP speculative decoding speeds up Qwen4-35B-A3B (UD-IQ4_XS) in llama.cpp.
+       Numbers sourced from docs/performance/DIAGRAMS.md, BENCHMARKS.md and
+       benchmarks/results/bench_*.json (RTX 3090 Ti 24 GB). -->
+
+  <rect x="0" y="0" width="1240" height="840" fill="#ffffff"/>
+
+  <!-- ===== Header ===== -->
+  <rect x="0" y="0" width="1240" height="88" fill="#12352a"/>
+  <text x="40" y="40" fill="#ffffff" font-size="26" font-weight="bold">How MTP Speeds Up Qwen4-35B-A3B</text>
+  <text x="40" y="68" fill="#bcd9cb" font-size="15">Multi-Token Prediction (nextn) speculative decoding in llama.cpp — measured on UD-IQ4_XS, RTX 3090 Ti 24 GB</text>
+
+  <!-- ===== Comparison panels ===== -->
+  <!-- Baseline panel -->
+  <rect x="40" y="108" width="570" height="272" rx="10" fill="#fafafa" stroke="#d7d7d7"/>
+  <text x="60" y="138" font-size="16" font-weight="bold" fill="#444">BASELINE — 1 token per forward pass</text>
+  <text x="60" y="160" font-size="13" fill="#777">q8_0 KV, no speculation · ~117–121 tok/s decode (bench)</text>
+
+  <g font-size="12" fill="#333" text-anchor="middle">
+    <rect x="62"  y="184" width="112" height="58" rx="6" fill="#fff" stroke="#bbb"/>
+    <text x="118" y="207">forward pass</text><text x="118" y="225" font-weight="bold">1 token</text>
+    <rect x="196" y="184" width="112" height="58" rx="6" fill="#fff" stroke="#bbb"/>
+    <text x="252" y="207">forward pass</text><text x="252" y="225" font-weight="bold">1 token</text>
+    <rect x="330" y="184" width="112" height="58" rx="6" fill="#fff" stroke="#bbb"/>
+    <text x="386" y="207">forward pass</text><text x="386" y="225" font-weight="bold">1 token</text>
+    <rect x="464" y="184" width="112" height="58" rx="6" fill="#fff" stroke="#bbb"/>
+    <text x="520" y="207">forward pass</text><text x="520" y="225" font-weight="bold">1 token</text>
+  </g>
+  <g stroke="#999" stroke-width="2" fill="none" marker-end="url(#arrowGray)">
+    <line x1="176" y1="213" x2="192" y2="213"/>
+    <line x1="310" y1="213" x2="326" y2="213"/>
+    <line x1="444" y1="213" x2="460" y2="213"/>
+  </g>
+  <text x="62" y="278" font-size="13" fill="#555">Every single token costs a full latency-bound pass over the model.</text>
+  <text x="62" y="300" font-size="13" fill="#555">Decode uses only ~6% of HBM bandwidth — the GPU waits,</text>
+  <text x="62" y="322" font-size="13" fill="#555">it is not compute-starved. That idle bandwidth is the opportunity.</text>
+  <rect x="62" y="340" width="526" height="26" rx="6" fill="#fff3e0"/>
+  <text x="325" y="358" font-size="13" fill="#e65100" text-anchor="middle" font-weight="bold">stable reference · best for deep sessions and stability-critical runs</text>
+
+  <!-- MTP panel -->
+  <rect x="630" y="108" width="570" height="272" rx="10" fill="#f1f8f1" stroke="#a5d6a7"/>
+  <text x="650" y="138" font-size="16" font-weight="bold" fill="#1b5e20">MAX-SPEED (MTP) — up to 3 tokens per pass</text>
+  <text x="650" y="160" font-size="13" fill="#4e6e58">q4_0 KV + draft-mtp n-max 2 + -bs · ~133–135 tok/s bench · 217 tok/s peak</text>
+
+  <g font-size="12" fill="#1b3a26" text-anchor="middle">
+    <rect x="652" y="184" width="240" height="88" rx="6" fill="#fff" stroke="#81c784"/>
+    <text x="772" y="206" font-weight="bold">MTP step</text>
+    <text x="772" y="226">draft head proposes 2 tokens</text>
+    <text x="772" y="244">target verifies all 3 in ONE pass</text>
+    <text x="772" y="262" font-weight="bold" fill="#2e7d32">up to 3 tokens out</text>
+    <rect x="922" y="184" width="240" height="88" rx="6" fill="#fff" stroke="#81c784"/>
+    <text x="1042" y="206" font-weight="bold">MTP step (repeat)</text>
+    <text x="1042" y="226">draft again from accepted tokens</text>
+    <text x="1042" y="244">verify · accept 89% measured</text>
+    <text x="1042" y="262" font-weight="bold" fill="#2e7d32">up to 3 tokens out</text>
+  </g>
+  <g stroke="#2e7d32" stroke-width="2" fill="none" marker-end="url(#arrowGreen)">
+    <line x1="894" y1="228" x2="918" y2="228"/>
+  </g>
+  <text x="652" y="300" font-size="13" fill="#33543e">Same weights, same model, lossless output (greedy verification).</text>
+  <text x="652" y="322" font-size="13" fill="#33543e">The batched verify pass uses the fast sparse KV kernel, so long contexts</text>
+  <text x="652" y="344" font-size="13" fill="#33543e">keep their speed too. More tokens packed into each latency-bound step.</text>
+
+  <!-- ===== Anatomy of one MTP step ===== -->
+  <text x="40" y="418" font-size="18" font-weight="bold" fill="#1a2b23">Anatomy of one MTP step</text>
+
+  <g font-size="12.5" text-anchor="middle">
+    <rect x="50" y="440" width="180" height="76" rx="8" fill="#e3f2fd" stroke="#64b5f6"/>
+    <text x="140" y="466" fill="#0d47a1" font-weight="bold">Context + KV cache</text>
+    <text x="140" y="486" fill="#33517a">q4_0 KV (~725 MiB smaller</text>
+    <text x="140" y="502" fill="#33517a">than q8_0 at 256k)</text>
+
+    <rect x="272" y="440" width="212" height="76" rx="8" fill="#ede7f6" stroke="#9575cd"/>
+    <text x="378" y="462" fill="#311b92" font-weight="bold">Target model forward pass</text>
+    <text x="378" y="482" fill="#4a3b82">Qwen4-35B-A3B MoE:</text>
+    <text x="378" y="498" fill="#4a3b82">~3B of 35B params active</text>
+
+    <rect x="526" y="440" width="212" height="76" rx="8" fill="#fff8e1" stroke="#ffb300"/>
+    <text x="632" y="462" fill="#7a5200" font-weight="bold">MTP draft head (nextn)</text>
+    <text x="632" y="482" fill="#6d5416">embedded ~776 MiB head</text>
+    <text x="632" y="498" fill="#6d5416">proposes d1, d2 cheaply</text>
+
+    <rect x="780" y="440" width="230" height="76" rx="8" fill="#e8f5e9" stroke="#66bb6a"/>
+    <text x="895" y="462" fill="#1b5e20" font-weight="bold">Batched verify — ONE pass</text>
+    <text x="895" y="482" fill="#2e5237">target scores [t, d1, d2] together</text>
+    <text x="895" y="498" fill="#2e5237">fast sparse KV kernel</text>
+
+    <rect x="1052" y="440" width="140" height="76" rx="8" fill="#e0f2f1" stroke="#4db6ac"/>
+    <text x="1122" y="466" fill="#004d40" font-weight="bold">Next step</text>
+    <text x="1122" y="486" fill="#285e57">draft again</text>
+    <text x="1122" y="502" fill="#285e57">from winners</text>
+  </g>
+
+  <g stroke="#555" stroke-width="2" fill="none" marker-end="url(#arrowDark)">
+    <line x1="232" y1="478" x2="268" y2="478"/>
+    <line x1="486" y1="478" x2="522" y2="478"/>
+    <line x1="740" y1="478" x2="776" y2="478"/>
+    <line x1="1012" y1="478" x2="1048" y2="478"/>
+  </g>
+
+  <!-- accept / reject decision -->
+  <g font-size="12.5" text-anchor="middle">
+    <polygon points="895,556 985,592 895,628 805,592" fill="#fff3e0" stroke="#fb8c00"/>
+    <text x="895" y="588" fill="#e65100" font-weight="bold">greedy accept?</text>
+    <text x="895" y="606" fill="#8a5a17">lossless check</text>
+
+    <line x1="895" y1="516" x2="895" y2="552" stroke="#fb8c00" stroke-width="2" marker-end="url(#arrowOrange)"/>
+
+    <rect x="1010" y="560" width="182" height="64" rx="8" fill="#e8f5e9" stroke="#66bb6a"/>
+    <text x="1101" y="584" fill="#1b5e20" font-weight="bold">ACCEPT (89% measured)</text>
+    <text x="1101" y="602" fill="#2e5237">keep up to 3 tokens</text>
+    <line x1="985" y1="580" x2="1006" y2="580" stroke="#2e7d32" stroke-width="2" marker-end="url(#arrowGreen)"/>
+    <text x="994" y="570" font-size="11" fill="#2e7d32">yes</text>
+
+    <!-- loop-back arrows -->
+    <path d="M 1101 624 L 1101 690 L 378 690 L 378 520" fill="none" stroke="#2e7d32" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrowGreen)"/>
+    <path d="M 600 686 L 140 686 L 140 520" fill="none" stroke="#c62828" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrowRed)"/>
+    <rect x="600" y="656" width="230" height="60" rx="8" fill="#ffebee" stroke="#e57373"/>
+    <text x="715" y="680" fill="#b71c1c" font-weight="bold">REJECT — discard drafts</text>
+    <text x="715" y="698" fill="#7a2a2a">fall back to target's own token</text>
+    <line x1="860" y1="612" x2="770" y2="652" stroke="#c62828" stroke-width="2" marker-end="url(#arrowRed)"/>
+    <text x="838" y="628" font-size="11" fill="#c62828">no</text>
+
+    <text x="850" y="712" font-size="11.5" fill="#555">loop: draft → verify → accept/reject, repeated every step</text>
+  </g>
+
+  <rect x="50" y="736" width="1142" height="30" rx="6" fill="#e8f5e9"/>
+  <text x="621" y="756" font-size="13.5" fill="#1b5e20" text-anchor="middle" font-weight="bold">Lossless by construction: verification is greedy, so output is bit-identical to baseline — pure speed, no quality trade-off.</text>
+
+<!-- ===== Measured stats footer ===== -->
+  <rect x="40" y="790" width="1160" height="34" rx="8" fill="#12352a"/>
+  <text x="620" y="812" font-size="13.5" fill="#c8e6d8" text-anchor="middle">Measured: 89% draft acceptance · +24–61% decode (warm) · 120 → 133–135 tok/s (iq4_xs bench) · 217 tok/s peak probe · net −725 MiB VRAM @256k</text>
+
+  <!-- ===== Arrow markers ===== -->
+  <defs>
+    <marker id="arrowDark" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#555"/>
+    </marker>
+    <marker id="arrowGray" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#999"/>
+    </marker>
+    <marker id="arrowGreen" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#2e7d32"/>
+    </marker>
+    <marker id="arrowOrange" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#fb8c00"/>
+    </marker>
+    <marker id="arrowRed" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0,0 L8,4.5 L0,9 Z" fill="#c62828"/>
+    </marker>
+  </defs>
+</svg>
