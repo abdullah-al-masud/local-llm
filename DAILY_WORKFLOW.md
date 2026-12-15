@@ -18,15 +18,15 @@ Open a terminal and run:
 cd /path/to/local-llm   # your clone of this repository
 ./scripts/start_server.sh
 ```
-- Choose `1` for **Qwen 2.5 Coder 32B**, `2` for **DeepSeek R1 Distill 32B** (deep reasoning), or `3` for **Qwen 4 35B A3B** (flagship; 256k context default).
+- The menu now **auto-discovers every GGUF model** in `LOCAL_LLM_MODEL_DIR` (`./scripts/list_models.sh` shows the roster with size/blocks/ctx). Pick the number for your model — typically **Qwen 4 35B A3B** (flagship; 256k context default), **Qwen 2.5 Coder 32B** (daily driver), or **DeepSeek R1 Distill 32B** (deep reasoning).
 - You are then asked how much VRAM (GB) to allocate — press Enter for the safe default (all current free VRAM).
 - Wait ~90–120 seconds while weights load. The script runs in the **foreground**: keep the terminal open.
 
 **Fast path (no prompts):** for the daily Qwen 4 driver, pick model + speed mode via env:
 ```bash
-LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh   # Qwen4 max-speed (MTP n2 + q4_0 + -bs)
+LLM_MODEL=qwen4 LLM_KV=maxspeed ./scripts/start_server.sh   # Qwen4 max-speed (MTP n2 + q4_0 + -bs)
 ```
-Or run `./scripts/start_server.sh` interactively (choose model `3`, then speed mode). Foreground (`Ctrl+C` to stop). Logs: `~/llama-server-mtp.log` (max-speed) / `~/llama-server.log` (baseline).
+Or run `./scripts/start_server.sh` interactively (pick the Qwen4 entry, then speed mode). Foreground (`Ctrl+C` to stop). Logs: `~/llama-server-mtp.log` (max-speed) / `~/llama-server.log` (baseline).
 Override context if needed: `LLM_CTX=131072 ./scripts/start_server.sh`.
 
 ### 2. Open VS Code & Work
@@ -73,12 +73,30 @@ cd /path/to/local-llm   # your clone of this repository
 
 ---
 
+## Optional: Batch Benchmarks
+
+Measure every model in `LOCAL_LLM_MODEL_DIR` end-to-end (each gets its own fresh
+server; the script refuses to run while a `llama-server` is already up, so stop
+your daily server first):
+
+```bash
+./scripts/benchmark_all.sh --all            # or: ./scripts/benchmark_all.sh qwen4 deepseek
+python3 scripts/bench_summary.py --presentation && python3 scripts/update_readme_benchmarks.py   # refresh the README run table
+```
+
+Results: `benchmarks/results/*.json` + `benchmark_summary.csv`; see
+[FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §11 and
+[docs/performance/](docs/performance/README.md).
+
+---
+
 ## Quick Reference Summary
 
 | Action | Option A (Manual) | Option B (Service) |
 | :--- | :--- | :--- |
-| **Start** | `./scripts/start_server.sh` (interactive: model 1/2/3 + VRAM + speed mode; or `LLM_MODEL=3 LLM_KV=maxspeed` for no-prompts) | `./scripts/service_manager.sh start` |
+| **Start** | `./scripts/start_server.sh` (interactive: auto-discovered model menu + VRAM + speed mode; or `LLM_MODEL=qwen4 LLM_KV=maxspeed` for no-prompts) | `./scripts/service_manager.sh start` |
 | **Stop (Free VRAM)** | Press `Ctrl+C` in terminal | `./scripts/service_manager.sh stop` |
 | **Status Check** | Check open terminal | `./scripts/service_manager.sh status` |
-| **Change Model** | Select `1`, `2`, or `3` on launch | Edit model path in `configs/local-llm.service` |
+| **Change Model** | Select any model from the auto-discovered menu (`./scripts/list_models.sh`) | Edit model path in `configs/local-llm.service` |
 | **Change Context Size** | `LLM_CTX=<tokens>` env var before launch | Edit `configs/local-llm.service` |
+| **Benchmark all models** | `./scripts/benchmark_all.sh --all` (stop the daily server first) | — |

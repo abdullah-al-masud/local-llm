@@ -5,20 +5,27 @@
 |---|---|
 | **Date** | 2026-12-14 (session 3) |
 | **Goal** | Maximize inference speed of Qwen4-35B-A3B; quality/KV fidelity waived |
-| **Outcome** | ⚡ Built & benchmarked (**+25–61% decode**, 217 tok/s peak, 89% MTP acceptance) → **REVERTED** after deep-context OOM (F-002) |
+| **Outcome** | ⚡ Built & benchmarked (**+24–61% decode, warm**, 217 tok/s peak, 89% MTP acceptance) → **REVERTED** after deep-context OOM (F-002) |
 | **Live config now** | Baseline (q8_0, no MTP), stable |
 | **Status of max-speed** | Built in `start_qwen4.sh`, proven faster on short/medium work, **unsafe for deep sessions on b13185** |
 | **Companion docs** | [PROGRESS](../PROGRESS.md) · [FAILURES](../FAILURES.md) · [BENCHMARKS](../BENCHMARKS.md) · [DIAGRAMS](../DIAGRAMS.md) |
+
+> **Update (2026-12-15):** F-002 is now **MITIGATED**, not open. The draft-ctx
+> cap patch ([`patches/README.md`](../../../patches/README.md)) converts the
+> deep-context OOM into graceful degradation to baseline speed, and `maxspeed`
+> (patched build) is the launcher default and live config again. The max-speed
+> build now lives in `start_server.sh` — `start_qwen4.sh` was merged into it and
+> deleted. This report otherwise stands as the historical record of 2026-12-14.
 
 ---
 
 ## TL;DR
 
 We switched the default `start_qwen4.sh` profile from baseline (q8_0 KV, no
-speculation) to **max-speed: embedded MTP (n-max 2) + q4_0 KV cache + `-bs`** at
+**max-speed: embedded MTP (n-max 2) + q4_0 KV cache + `-bs`** at
 the full 256k window, driven by `sudoingX/qwen4-35b-mtp`'s validated 24 GB
 ceilings showing q4_0 KV lets MTP fit 256k. It **worked**: decode jumped
-**+25% to +61%**, the acceptance probe hit **217 tok/s at 89% draft acceptance**,
+**+24% to +61%** (warm), the acceptance probe hit **217 tok/s at 89% draft acceptance**,
 and VRAM actually *dropped* ~725 MiB (q4_0 KV more than paid for the MTP draft).
 
 Then it **crashed under real long-context load**: at ~130k tokens the MTP draft

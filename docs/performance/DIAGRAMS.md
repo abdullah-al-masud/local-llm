@@ -88,10 +88,10 @@ flowchart TD
     B -->|"Deep (>130k tokens)"| D["✅ BASELINE: q8_0, no MTP<br/>stable · ~50–62 t/s sustained"]
     B -->|"Short/medium (≤100k)"| C{"Stability required?"}
     C -->|"Yes (production / long run)"| D
-    C -->|"No (experiments, speed test)"| E["⚡ MAX-SPEED: q4_0 + MTP n2 + -bs<br/>+25–61% decode · but F-002 risk"]
+    C -->|"No (experiments, speed test)"| E["⚡ MAX-SPEED: q4_0 + MTP n2 + -bs<br/>+24–61% decode (warm) · launcher default"]
     E --> F{"llama.cpp build?"}
     F -->|"b13200+/master"| G["Re-validate under REALISTIC load<br/>(long ctx + sampled + grammars)"]
-    F -->|"b13185 (current)"| H["⚠ may OOM at depth — avoid >100k sessions<br/>or apply draft-ctx cap / smaller batch"]
+    F -->|"b13185 + draft-ctx patch (current)"| H["✅ F-002 mitigated: deep ctx degrades<br/>gracefully to baseline speed (no crash)"]
     style D fill:#e8f5e9
     style E fill:#fff3e0
     style H fill:#ffebee
@@ -132,7 +132,7 @@ timeline
     section Evening (session 3)
         17:16 : clean baseline re-run (120/121/117 t/s)
         17:24 : switchover → MTP q4_0 + -bs (22,957 MiB)
-        17:27 : maxspeed bench +25–61% decode
+        17:27 : maxspeed bench +24–61% decode (warm)
         17:31 : probe → 217 t/s peak, 89% acceptance
         17:37 : F-002 deep-context OOM begins (24×)
         18:05 : revert to baseline (live, stable)

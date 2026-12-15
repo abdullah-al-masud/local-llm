@@ -8,6 +8,44 @@
 
 ---
 
+## 2026-12-15 — F-002 guard patch, benchmark automation, roster benchmark, README rewrite
+
+**What changed:**
+1. **`patches/llama-cpp-mtp-draft-ctx-cap.patch` landed** (`patches/README.md`):
+   caps the MTP draft context (default 131072; `LLAMA_MTP_DRAFT_CTX` env
+   override, no rebuild) and degrades gracefully to non-speculative decoding
+   instead of `failed to process speculative batch`. **F-002 → MITIGATED.**
+   `maxspeed` (patched build) is the `start_server.sh` default again and is the
+   live config (q4_0 KV + MTP n2 + `-bs`, 256k ctx, `--cache-prompt`).
+2. **Benchmark automation:** `scripts/benchmark_all.sh` (launches its own server
+   per discovered model, benches, regenerates `benchmark_summary.csv`),
+   `scripts/bench_summary.py` (`--presentation` CSV),
+   `scripts/update_readme_benchmarks.py` (syncs the README run table between
+   markers), `scripts/list_models.sh` + `scripts/gguf_info.py` (GGUF-header
+   model auto-discovery — no hardcoded model list), `scripts/power_logger.py`
+   (RAPL CPU power).
+3. **Roster benchmark (6 GGUFs, ctx 16384):** Qwen4-35B UD-IQ4_XS **131–135
+   tok/s** decode @ 19.3 GiB VRAM; UD-IQ3_S 131–135 @ 17.4 GiB; Qwen3.8-27B
+   Q4_K_M ~50 @ 15.9 GiB; Qwen2.5-Coder-32B ~41 @ 21.1 GiB; DeepSeek-R1-32B
+   ~41 @ 21.1 GiB; Coder-1.5B Q8_0 **302–320** @ 2.5 GiB. Two runs
+   (deepseek-r1, coder-1.5b) failed the greedy hash-equality check → flagged
+   *reproducible: no* in the README table; investigation OPEN. Table in
+   [BENCHMARKS.md](BENCHMARKS.md) §Roster benchmark.
+4. **README + hero rewrite:** six-section README (Introduction / Features /
+   Installation / Benchmarks / Resource links / Documentation) and a new
+   `assets/hero.svg` flowchart visual; benchmark block auto-synced from the
+   presentation CSV (`update_readme_benchmarks.py --check` passes).
+5. **`LLM_CTX` over-cap policy:** warn + pass through (mirrors upstream
+   llama.cpp `llama-context.cpp` behavior), not clamp — preserves legitimate
+   YaRN-stretched GGUF use.
+
+**Verified:** `update_readme_benchmarks.py --check` → up to date; benchmark
+markers intact; SVG well-formed XML; docs cross-references audited (no dangling
+script/section refs); full documentation pass over README, GETTING_STARTED,
+FULL_SETUP_GUIDE, DAILY_WORKFLOW, MODEL_SELECTION_MATRIX, docs/*.
+
+---
+
 ## 2026-12-14 (session 3, later) — Consolidated launchers: start_qwen4.sh → start_server.sh
 
 **What changed:** merged the Qwen4 speed modes + safety hardening from
@@ -57,7 +95,8 @@ So q4_0 KV was the documented lever to make MTP fit the full 256k window.
 2. Stopped the live q8_0 server, started max-speed detached (`setsid`), validated.
 3. Benchmarked: `probe.py` + `bench_llm.py --tag maxspeed` (+ warm re-run) + `--compare`.
 
-**Measured result (the win):** decode **+25% to +56%** vs baseline; probe peak
+**Measured result (the win):** decode **+24% to +61%** vs baseline (warm runs;
+the cold first run measured +25–56%); probe peak
 **217 tok/s** at **89% MTP draft acceptance**. Detail in [BENCHMARKS.md](BENCHMARKS.md)
 and [reports/2026-12-14-mtp-maxspeed.md](reports/2026-12-14-mtp-maxspeed.md).
 

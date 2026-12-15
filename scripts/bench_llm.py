@@ -12,8 +12,21 @@ Usage:
   python3 scripts/bench_llm.py --tag baseline            # run suite, save JSON
   python3 scripts/bench_llm.py --tag mtp --long          # include long-ctx suite
   python3 scripts/bench_llm.py --compare a.json b.json   # diff two runs
+  python3 scripts/bench_llm.py --report [DIR]            # cross-run/model tables
+
+Metric notes (cross-checked against upstream llama.cpp server-common.cpp and
+tools/server/bench/speed-bench/speed_bench.py):
+  - decode_tps is the server's own `timings.predicted_per_second` (same counter
+    family llama-bench / speed_bench.py report) from the non-stream pass.
+  - prefill_tps is the server's `timings.prompt_per_second`, which llama.cpp
+    computes over the *uncached remainder only* — on a warm prompt cache this
+    is not cold-prefill speed. prefill_tps_cold (prompt_tokens / TTFT from the
+    streaming pass, which always runs first on a cold prompt) is the honest
+    cold-prompt prefill number. For clean A/B TTFT/prefill comparisons, restart
+    the server between runs (the prompt cache survives across runs otherwise).
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -223,6 +236,10 @@ def run_suite(url, model, workloads):
         # Pass 2: non-stream (prompt now cached) -> server-side decode/prefill
         # timings + full text for hashing. Decode speed is cache-independent.
         rec = batch_chat(url, model, wl["messages"], wl["max_tokens"])
+        # Cold-prompt prefill from the streaming pass (pass 1 always ran before
+        # the prompt entered the server's cache). The batch pass's prefill_tps
+        # only covers the uncached remainder and is misleading when warm.
+        rec["prefill_tps_cold"] = srec["prefill_tps"]
         rec["name"] = wl["name"]
         rec["max_tokens"] = wl["max_tokens"]
         rec["ttft_s"] = srec["ttft_s"]
@@ -232,12 +249,83 @@ def run_suite(url, model, workloads):
         rec["vram_used_mib_after"] = vram_used_mib()
         if "needle" in wl:
             rec["needle_found"] = wl["needle"] in rec["text"]
-        print("[bench]   decode=%s t/s ttft=%.2fs prefill=%s t/s cached=%s finish=%s hash=%s (%s)"
-              % (rec["decode_tps"], rec["ttft_s"], rec["prefill_tps"], rec["cached_tokens"],
-                 rec["finish_reason"], rec["sha256"][:12], rec["hash_crosscheck"]),
+        print("[bench]   decode=%s t/s ttft=%.2fs prefill=%s t/s (cold %s) cached=%s finish=%s hash=%s (%s)"
+              % (rec["decode_tps"], rec["ttft_s"], rec["prefill_tps"], rec["prefill_tps_cold"],
+                 rec["cached_tokens"], rec["finish_reason"], rec["sha256"][:12], rec["hash_crosscheck"]),
               flush=True)
         results.append(rec)
     return results
+
+
+def _cold_prefill(r):
+    """Cold-prompt prefill tok/s: recorded value, or derived from TTFT for
+    result files saved before prefill_tps_cold existed."""
+    if not r:
+        return None
+    if r.get("prefill_tps_cold"):
+        return r["prefill_tps_cold"]
+    pt, tt = r.get("prompt_tokens"), r.get("ttft_s")
+    if pt and tt:
+        return round(pt / tt, 1)
+    return None
+
+
+def report(results_dir):
+    """Pivot every saved bench_*.json under results_dir into comparison
+    tables (one row per run, one column per workload)."""
+    paths = sorted(glob.glob(os.path.join(results_dir, "bench_*.json")))
+    if not paths:
+        print("[report] no bench_*.json files under %s" % results_dir)
+        return 1
+    runs = []
+    for p in paths:
+        try:
+            with open(p) as f:
+                d = json.load(f)
+        except Exception as exc:
+            print("[report] skipping %s: %s" % (os.path.basename(p), exc))
+            continue
+        d["_file"] = os.path.basename(p)
+        runs.append(d)
+    if not runs:
+        print("[report] no readable result files under %s" % results_dir)
+        return 1
+
+    workloads = []
+    for d in runs:
+        for r in d.get("results", []):
+            if r.get("name") not in workloads:
+                workloads.append(r.get("name"))
+
+    print("Runs in %s:" % results_dir)
+    for i, d in enumerate(runs, 1):
+        srv = d.get("server") or {}
+        print("  %d) tag=%s model=%s n_ctx=%s build=%s file=%s"
+              % (i, d.get("tag"), d.get("model"), srv.get("n_ctx"),
+                 srv.get("build"), d["_file"]))
+
+    def table(title, getter, fmt):
+        print()
+        print("== %s ==" % title)
+        hdr = "%-36s" % "run" + "".join("%13s" % w for w in workloads)
+        print(hdr)
+        print("-" * len(hdr))
+        for d in runs:
+            label = ("%s / %s" % (d.get("tag", "?"), d.get("model", "?")))[:36]
+            by = {r.get("name"): r for r in d.get("results", [])}
+            line = "%-36s" % label
+            for w in workloads:
+                v = getter(by.get(w))
+                line += "%13s" % ((fmt % v) if v is not None else "-")
+            print(line)
+
+    table("decode tok/s (server timings)", lambda r: r and r.get("decode_tps"), "%.1f")
+    table("TTFT s (cold prompt, streaming pass)", lambda r: r and r.get("ttft_s"), "%.2f")
+    table("cold prefill tok/s (prompt_tokens / TTFT)", _cold_prefill, "%.1f")
+    print()
+    print("note: the server's own prefill figure covers the uncached remainder only;")
+    print("      the cold-prefill table above is prompt_tokens / TTFT from pass 1.")
+    return 0
 
 
 def compare(path_a, path_b):
@@ -282,7 +370,13 @@ def main():
     ap.add_argument("--long", action="store_true", help="include long-context needle workload")
     ap.add_argument("--outdir", default=DEFAULT_RESULTS_DIR)
     ap.add_argument("--compare", nargs=2, metavar=("A_JSON", "B_JSON"))
+    ap.add_argument("--report", nargs="?", const=DEFAULT_RESULTS_DIR,
+                    default=None, metavar="DIR",
+                    help="print cross-run/cross-model comparison tables")
     args = ap.parse_args()
+
+    if args.report:
+        return report(args.report)
 
     if args.compare:
         compare(args.compare[0], args.compare[1])

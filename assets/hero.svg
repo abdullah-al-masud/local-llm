@@ -1,77 +1,130 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-label="Local Agentic LLM Code Studio architecture: VS Code with Cline talks over an OpenAI-compatible API to a llama.cpp server that fully offloads Qwen4-35B, Qwen2.5-Coder-32B and DeepSeek-R1-32B onto a single RTX 3090 Ti, at zero API cost and full code privacy.">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="590" viewBox="0 0 1200 590" role="img" aria-label="Local Agentic LLM Code Studio: setup pipeline from git clone to Cline, and runtime flow from VS Code Cline through the OpenAI-compatible llama.cpp server on port 8080 to a fully offloaded RTX 3090 Ti running Qwen4-35B, Qwen2.5-Coder-32B and DeepSeek-R1-Distill-32B, with a hash-verified benchmark harness tuning the server.">
   <defs>
     <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#7c3aed"/>
       <stop offset="0.5" stop-color="#2563eb"/>
       <stop offset="1" stop-color="#0d9488"/>
     </linearGradient>
+    <linearGradient id="gpuGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d9488" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#0d9488" stop-opacity="0"/>
+    </linearGradient>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b949e"/>
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#59636e"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0d9488"/>
     </marker>
   </defs>
 
-  <rect width="1200" height="360" fill="#0d1117"/>
-  <rect width="1200" height="5" fill="url(#accent)"/>
+  <rect width="1200" height="590" fill="#ffffff"/>
+  <rect width="1200" height="6" fill="url(#accent)"/>
+
+  <!-- Title -->
+  <text x="40" y="46" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="url(#accent)">Local Agentic LLM Code Studio</text>
+<text x="40" y="70" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13.5" fill="#59636e">Local LLM service architecture — model downloads · llama.cpp server · agentic workflows · benchmarks · automation</text>
+
+  <!-- ============ FLOWCHART 1: setup pipeline ============ -->
+  <text x="50" y="98" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" letter-spacing="2" fill="#6e7781">SETUP PIPELINE</text>
+
+  <rect x="50" y="108" width="110" height="34" rx="17" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="105" y="130" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328">git clone</text>
+  <line x1="160" y1="125" x2="194" y2="125" stroke="#59636e" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="200" y="108" width="160" height="34" rx="17" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="280" y="130" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328">build llama.cpp</text>
+  <line x1="360" y1="125" x2="394" y2="125" stroke="#59636e" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="400" y="108" width="160" height="34" rx="17" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="480" y="130" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328">download GGUF</text>
+  <line x1="560" y1="125" x2="594" y2="125" stroke="#59636e" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="600" y="108" width="140" height="34" rx="17" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="670" y="130" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328">serve :8080</text>
+  <line x1="740" y1="125" x2="774" y2="125" stroke="#59636e" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="780" y="108" width="170" height="34" rx="17" fill="#f6f8fa" stroke="#0d9488" stroke-width="1.5"/>
+  <text x="865" y="130" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328">connect Cline</text>
+
+  <!-- ============ FLOWCHART 2: runtime flow ============ -->
+  <text x="40" y="180" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" letter-spacing="2" fill="#6e7781">RUNTIME FLOW</text>
 
   <!-- Box A: VS Code + Cline -->
-  <rect x="40" y="60" width="300" height="180" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <text x="64" y="94" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">VS Code &#183; Cline</text>
-  <line x1="56" y1="108" x2="324" y2="108" stroke="#21262d" stroke-width="1.5"/>
-  <text x="64" y="132" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#c9d1d9">Primary agent &#183; 128k-token context</text>
-  <text x="64" y="154" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">.clinerules &#8212; rules, skills, workflows</text>
-  <text x="64" y="176" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">AI-DLC &#183; PR review &#183; CI/CD</text>
-  <text x="64" y="198" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">Prompt-cache-friendly static prefix</text>
-  <text x="64" y="220" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">OpenAI-compatible provider config</text>
+  <rect x="40" y="190" width="300" height="160" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="64" y="222" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#1f2328">VS Code · Cline</text>
+  <rect x="64" y="232" width="56" height="3" rx="1.5" fill="#7c3aed"/>
+  <text x="64" y="258" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#424a53">Primary agent · 128k-token context</text>
+  <text x="64" y="280" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636e">.clinerules — rules · skills · workflows</text>
+  <text x="64" y="302" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636e">AI-DLC · PR review · CI/CD</text>
+  <text x="64" y="324" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636e">OpenAI-compatible provider</text>
 
   <!-- Arrow A -> B -->
-  <line x1="340" y1="150" x2="428" y2="150" stroke="#8b949e" stroke-width="2" marker-end="url(#arrow)"/>
-  <text x="384" y="136" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">OpenAI API</text>
-  <text x="384" y="172" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">:8080</text>
+  <line x1="340" y1="270" x2="428" y2="270" stroke="#59636e" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="384" y="254" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">OpenAI API</text>
+  <text x="384" y="292" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">:8080/v1</text>
 
   <!-- Box B: llama.cpp server -->
-  <rect x="440" y="60" width="300" height="180" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <text x="464" y="94" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#e6edf3">llama.cpp server</text>
-  <line x1="456" y1="108" x2="724" y2="108" stroke="#21262d" stroke-width="1.5"/>
-  <text x="464" y="132" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#c9d1d9">Speed modes: baseline/maxspeed/ngram</text>
-  <text x="464" y="154" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">MTP draft-ctx patch &#8212; fixes F-002</text>
-  <text x="464" y="176" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">--cache-prompt prefix caching</text>
-  <text x="464" y="198" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">q8_0 KV &#183; FlashAttention all quants</text>
-  <text x="464" y="220" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">Launcher: model &#183; VRAM &#183; mode</text>
+  <rect x="440" y="190" width="300" height="160" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="464" y="222" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#1f2328">llama.cpp · llama-server</text>
+  <rect x="464" y="232" width="56" height="3" rx="1.5" fill="#2563eb"/>
+  <text x="464" y="258" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#424a53">Modes: baseline · maxspeed · ngram</text>
+  <text x="464" y="280" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636e">Prefix caching (--cache-prompt)</text>
+  <text x="464" y="302" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636e">MTP draft-ctx patch — F-002 guard</text>
+  <text x="464" y="324" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636e">q8_0 KV · FlashAttention · CUDA 11.8</text>
 
   <!-- Arrow B -> C -->
-  <line x1="740" y1="150" x2="828" y2="150" stroke="#8b949e" stroke-width="2" marker-end="url(#arrow)"/>
-  <text x="784" y="136" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">-ngl 99</text>
-  <text x="784" y="172" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">full offload</text>
+  <line x1="740" y1="270" x2="828" y2="270" stroke="#59636e" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="784" y="254" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">CUDA</text>
+  <text x="784" y="292" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">-ngl 99</text>
 
   <!-- Box C: GPU -->
-  <rect x="840" y="44" width="320" height="212" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
-  <text x="864" y="78" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 3090 Ti &#183; 24 GB VRAM</text>
+  <rect x="840" y="176" width="320" height="210" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <rect x="842" y="178" width="316" height="60" rx="10" fill="url(#gpuGlow)"/>
+  <text x="864" y="208" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1f2328">RTX 3090 Ti · 24 GB VRAM</text>
+  <rect x="864" y="218" width="56" height="3" rx="1.5" fill="#0d9488"/>
 
-  <rect x="858" y="92" width="284" height="32" rx="8" fill="#0d1117" stroke="#30363d"/>
-  <circle cx="874" cy="108" r="4" fill="#7c3aed"/>
-  <text x="886" y="113" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#e6edf3">Qwen4-35B-A3B &#8212; flagship &#183; ~120 tok/s</text>
+  <rect x="858" y="232" width="284" height="32" rx="8" fill="#ffffff" stroke="#d0d7de"/>
+  <circle cx="874" cy="248" r="4" fill="#7c3aed"/>
+  <text x="886" y="253" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#1f2328">Qwen4-35B-A3B — flagship · ~134 tok/s</text>
 
-  <rect x="858" y="132" width="284" height="32" rx="8" fill="#0d1117" stroke="#30363d"/>
-  <circle cx="874" cy="148" r="4" fill="#2563eb"/>
-  <text x="886" y="153" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#e6edf3">Qwen2.5-Coder-32B &#8212; daily agent</text>
+  <rect x="858" y="270" width="284" height="32" rx="8" fill="#ffffff" stroke="#d0d7de"/>
+  <circle cx="874" cy="286" r="4" fill="#2563eb"/>
+  <text x="886" y="291" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#1f2328">Qwen2.5-Coder-32B — dense agent</text>
 
-  <rect x="858" y="172" width="284" height="32" rx="8" fill="#0d1117" stroke="#30363d"/>
-  <circle cx="874" cy="188" r="4" fill="#0d9488"/>
-  <text x="886" y="193" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#e6edf3">DeepSeek-R1-Distill-32B &#8212; reasoning</text>
+  <rect x="858" y="308" width="284" height="32" rx="8" fill="#ffffff" stroke="#d0d7de"/>
+  <circle cx="874" cy="324" r="4" fill="#0d9488"/>
+  <text x="886" y="329" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#1f2328">DeepSeek-R1-Distill-32B — reasoning</text>
 
-  <rect x="858" y="212" width="284" height="32" rx="8" fill="#0d1117" stroke="#484f58" stroke-dasharray="4 3"/>
-  <text x="874" y="233" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8b949e">Qwen-Coder-1.5B :8081 &#8212; optional</text>
+  <rect x="858" y="346" width="284" height="32" rx="8" fill="#ffffff" stroke="#6e7781" stroke-dasharray="4 3"/>
+  <circle cx="874" cy="362" r="4" fill="#59636e"/>
+  <text x="886" y="367" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#59636e">Qwen-Coder-1.5B :8081 — autocomplete</text>
 
-  <!-- Stats strip -->
-  <rect x="40" y="290" width="265" height="38" rx="19" fill="#161b22" stroke="#30363d"/>
-  <text x="172.5" y="314" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#c9d1d9">Zero API cost &#183; full code privacy</text>
+  <!-- Benchmark harness -->
+  <rect x="440" y="402" width="300" height="54" rx="12" fill="#f6f8fa" stroke="#0d9488" stroke-width="1.5"/>
+  <text x="464" y="425" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1f2328">Benchmark harness</text>
+  <text x="464" y="444" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11.5" fill="#59636e">bench_llm.py · A/B compare · hash-verified</text>
 
-  <rect x="325" y="290" width="265" height="38" rx="19" fill="#161b22" stroke="#30363d"/>
-  <text x="457.5" y="314" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#c9d1d9">~49&#8211;62 tok/s @ 153k context</text>
+  <!-- GPU -> harness feedback -->
+  <path d="M 1000 386 L 1000 429 L 748 429" fill="none" stroke="#0d9488" stroke-width="2" marker-end="url(#arrowTeal)"/>
+  <text x="874" y="421" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">timings · VRAM · output SHA-256</text>
 
-  <rect x="610" y="290" width="265" height="38" rx="19" fill="#161b22" stroke="#30363d"/>
-  <text x="742.5" y="314" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#c9d1d9">~95% cache hit on 128k agent task</text>
+  <!-- harness -> server retune -->
+  <line x1="590" y1="402" x2="590" y2="356" stroke="#59636e" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text x="600" y="384" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11" fill="#59636e">re-tune modes</text>
 
-  <rect x="895" y="290" width="265" height="38" rx="19" fill="#161b22" stroke="#30363d"/>
-  <text x="1027.5" y="314" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="13" fill="#c9d1d9">Weights on HDD &#8212; SSD optional</text>
+  <!-- Stats pills -->
+  <rect x="40" y="490" width="265" height="40" rx="20" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="172.5" y="515" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#424a53">Open-weight models · fully local inference</text>
+
+  <rect x="325" y="490" width="265" height="40" rx="20" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="457.5" y="515" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#424a53">~134 tok/s decode · 256k context</text>
+
+  <rect x="610" y="490" width="265" height="40" rx="20" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="742.5" y="515" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#424a53">~95% cache hit @ 128k agent task</text>
+
+  <rect x="895" y="490" width="265" height="40" rx="20" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="1027.5" y="515" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="12.5" fill="#424a53">+24–61% decode with MTP max-speed</text>
+
+  <!-- Footer -->
+  <text x="600" y="566" text-anchor="middle" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif" font-size="11.5" fill="#6e7781">Every number reproducible — greedy double-pass with SHA-256 output-hash guardrails</text>
 </svg>

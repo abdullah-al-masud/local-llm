@@ -12,23 +12,25 @@
 
 ---
 
-## 📊 Current status (live, as of 2026-12-14 ~18:05)
+## 📊 Current status (live, as of 2026-12-15)
 
 | Item | Value |
 |---|---|
-| **Model** | Qwen4-35B-A3B UD-IQ4_XS (2 shards, 32 GB on disk) |
+| **Model** | Qwen4-35B-A3B UD-IQ4_XS (2 shards, ~30 GB on disk) |
 | **Weights** | *unchanged since 2026-12-11* — no re-quantization, no edits |
-| **Engine** | llama.cpp **b13185** (`~/.local/bin/llama-server`), CUDA 11.8 |
-| **Live config** | **BASELINE** — `-ctk q8_0 -ctv q8_0 -fa on -np 1 -c 262144`, **no MTP, no `-bs`** |
-| **Live server** | PID 774501, healthy, 0.0.0.0:8080, aliases `qwen4-35b-a3b,qwen4,coder-primary` |
-| **VRAM** | ~23,510 / 24,564 MiB |
-| **Decode speed** | ~120–134 tok/s short-ctx; ~50–62 tok/s sustained at 63k–153k ctx |
-| **Max-speed config** | ⚠️ **built & benchmarked (+25–56%) but REVERTED** — see [FAILURES.md](FAILURES.md) F-002 (deep-context MTP OOM) |
+| **Engine** | llama.cpp **b13185** (`~/.local/bin/llama-server`), CUDA 11.8, **locally patched** (MTP draft-ctx cap — `patches/`) |
+| **Live config** | **MAX-SPEED (patched)** — `-ctk q4_0 -ctv q4_0 -fa on -bs --spec-type draft-mtp --spec-draft-n-max 2`, `-c 262144`, `--cache-prompt` |
+| **Live server** | PID 712447, healthy, 0.0.0.0:8080, aliases `qwen4-35b-a3b,qwen4,coder-primary` |
+| **VRAM** | ~22.9 GB loaded (q4_0 KV frees ~725 MiB vs q8_0 baseline) |
+| **Decode speed** | ~131–135 tok/s short-ctx (MTP); ~120–134 tok/s baseline; ~50–62 tok/s sustained at 63k–153k ctx (baseline) |
+| **F-002 status** | **MITIGATED** — the draft-ctx cap patch converts deep-context OOM crashes into graceful degradation to baseline speed; `maxspeed` is the launcher default again |
 
-**Read this first:** the fastest config we found is *not* currently running,
-because it crashed under real long-context load. The live server is the stable
-baseline. The path to re-enabling max-speed safely is in
-[reports/2026-12-14-mtp-maxspeed.md](reports/2026-12-14-mtp-maxspeed.md) §Next steps.
+**Read this first:** max-speed is running again — but only safely because of the
+draft-ctx patch ([`patches/README.md`](../../patches/README.md)): past the draft-ctx
+window the MTP path **degrades gracefully to baseline speed instead of crashing**
+(F-002). Deep sessions that must never lose speed should still use
+`LLM_KV=baseline` (q8_0, no MTP). History of the original revert:
+[reports/2026-12-14-mtp-maxspeed.md](reports/2026-12-14-mtp-maxspeed.md).
 
 ---
 
@@ -74,15 +76,22 @@ one JSON per benchmark run. Research foundation: [`../../RESEARCH_INFERENCE_SPEE
 
 ```bash
 # --- start configs (scripts/start_server.sh — interactive model + VRAM menu) ---
-./scripts/start_server.sh                                     # interactive: pick model 3 + speed mode
-LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh  # MAX-SPEED: MTP n2 + q4_0 + -bs  ⚠ F-002
-LLM_MODEL=3 LLM_KV=baseline ./scripts/start_server.sh  # BASELINE: q8_0, no MTP (stable)
-LLM_MODEL=3 LLM_KV=ngram ./scripts/start_server.sh     # ngram-mod speculation (VRAM-neutral)
+# LLM_MODEL accepts a menu number, a name/alias substring, or a GGUF path.
+# Prefer the substring form: it survives models being added/removed.
+./scripts/start_server.sh                                     # interactive: pick model + speed mode
+LLM_MODEL=Qwen4 LLM_KV=maxspeed ./scripts/start_server.sh  # MAX-SPEED: MTP n2 + q4_0 + -bs  ⚠ F-002
+LLM_MODEL=Qwen4 LLM_KV=baseline ./scripts/start_server.sh  # BASELINE: q8_0, no MTP (stable)
+LLM_MODEL=Qwen4 LLM_KV=ngram ./scripts/start_server.sh     # ngram-mod speculation (VRAM-neutral)
 
 # --- measure ---
 python3 scripts/bench_llm.py --tag <name>            # A/B suite -> benchmarks/results/
 python3 scripts/bench_llm.py --compare A.json B.json # diff two runs (decode t/s, TTFT, hashes)
 python3 <qwen4-35b-mtp>/probe.py --runs 3          # MTP acceptance (clone: scripts/clone_reference_repos.sh)
+
+# --- batch benchmark + README sync ---
+./scripts/benchmark_all.sh --all                     # bench every discovered model (own server each; refuses while one runs)
+python3 scripts/bench_summary.py --presentation      # combined comparison CSV (source for the README run table)
+python3 scripts/update_readme_benchmarks.py          # sync the README benchmark table from that CSV
 
 # --- manage the live server ---
 pgrep -af llama-server                  # is it running? with what flags?
@@ -91,7 +100,7 @@ pkill -TERM -f llama-server             # stop (frees VRAM)
 nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader
 ```
 
-> **Note:** the live server is currently started *manually* from a terminal
-> (baseline config), not via the script. On 2026-12-14 `start_qwen4.sh` was
-> **merged into `start_server.sh`** (single flexible launcher) and deleted — see
-> PROGRESS.md for the consolidation entry and the full timeline of today.
+> **Note:** the live server currently runs the **patched max-speed config**
+> (q4_0 KV + MTP n2 + `-bs`). On 2026-12-14 `start_qwen4.sh` was **merged into
+> `start_server.sh`** (single flexible launcher) and deleted — see PROGRESS.md
+> for the consolidation entry and the full timeline.

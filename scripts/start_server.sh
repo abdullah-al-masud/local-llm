@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # scripts/start_server.sh
 # ==============================================================================
-# Launch Script for Primary Agent LLM Server (RTX 3090 Ti Optimized)
+# Launch Script for Primary Agent LLM Server (dynamic model discovery)
 # Default Port: 8080 (OpenAI-compatible /v1/chat/completions)
 #
-# Flexible multi-model launcher: interactive model + VRAM (GPU-layer) selection.
-# Qwen4-35B-A3B (choice 3) also supports speed modes, merged from the retired
+# Models are discovered at runtime from MODEL_DIR (LOCAL_LLM_MODEL_DIR) via
+# scripts/gguf_info.py, which reads GGUF headers only (arch, block count,
+# context capability, quant, size) — no model load, no hardcoded roster.
+# Split GGUF shards are grouped automatically. Interactive model + VRAM
+# (GPU-layer) selection; the model menu defaults to the largest file on disk
+# (best quantization of the discovered roster).
+#
+# Qwen4-35B-A3B-family models (filename heuristic: contains "qwen4"/"35b-a3b";
+# they ship MTP draft weights) also offer speed modes, merged from the retired
 # start_qwen4.sh on 2026-12-14:
 #   baseline = q8_0 KV, no speculation        (stable, ~120 tok/s)
 #   maxspeed = MTP n-max 2 + q4_0 KV + -bs    (fastest, +24-61% decode)
@@ -17,39 +24,65 @@
 #   baseline for deep sessions or upgrade llama.cpp. See docs/performance/.
 #
 # Env overrides (skip prompts / script it):
-#   LLM_MODEL=3                     model non-interactively (1/2/3)
+#   LLM_MODEL=<n|substring|path>   model selection: menu number, case-insensitive
+#                                  substring of name/alias/path, or a GGUF file
+#                                  path. If a substring matches several quants of
+#                                  the same model, the largest file wins.
 #   LLM_VRAM=22                     target VRAM GB (skip prompt)
 #   LLM_KV=baseline|maxspeed|ngram  Qwen4 speed mode (default maxspeed)
 #   LLM_CTX=131072                  override context window
 #   LLM_MTP_DRAFTS=2                MTP draft count
+#   LLM_DRY_RUN=1                   resolve selection + print config, don't launch
 # ==============================================================================
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # Shared, env-overridable paths: MODEL_DIR, LOG_DIR, BIN_DIR, PATH (see config.env.example).
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env.sh"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/env.sh"
 
 PORT=8080
 HOST="0.0.0.0"
 
-# Target model paths
-MODEL_QWEN="${MODEL_DIR}/qwen2.5-coder-32b-instruct-q4_k_m.gguf"
-MODEL_R1="${MODEL_DIR}/DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf"
-# Qwen 4 35B A3B: prioritize UD-IQ4_XS if present, fallback to UD-IQ3_S
-MODEL_QWEN4_IQ4="${MODEL_DIR}/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-MODEL_QWEN4_IQ3="${MODEL_DIR}/UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf"
+DRY="${LLM_DRY_RUN:-0}"
 
-if [ -f "${MODEL_QWEN4_IQ4}" ]; then
-    MODEL_QWEN4="${MODEL_QWEN4_IQ4}"
-    QWEN4_DESC="Qwen 4 35B A3B UD-IQ4_XS (4-bit Flagship, fits 24GB VRAM)"
-    WEIGHT_TOTAL_GB=30
-else
-    MODEL_QWEN4="${MODEL_QWEN4_IQ3}"
-    QWEN4_DESC="Qwen 4 35B A3B UD-IQ3_S (35B MoE Flagship)"
-    WEIGHT_TOTAL_GB=28
+# ---- 0. Discover models in MODEL_DIR (GGUF headers only; no model load) ----
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "[!] python3 is required for model discovery (scripts/gguf_info.py)." >&2
+    exit 1
+fi
+if [ ! -d "${MODEL_DIR}" ]; then
+    echo "[!] MODEL_DIR does not exist: ${MODEL_DIR}" >&2
+    echo "    Set LOCAL_LLM_MODEL_DIR (env or config.env) and retry." >&2
+    exit 1
 fi
 
+MODEL_TSV="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --tsv "${MODEL_DIR}")" || MODEL_TSV=""
+if [ -z "${MODEL_TSV}" ]; then
+    echo "[!] No GGUF models discovered under ${MODEL_DIR}." >&2
+    echo "    Run ./scripts/download_models.sh or set LOCAL_LLM_MODEL_DIR." >&2
+    exit 1
+fi
+
+# TSV columns: path, display, arch, quant, size_gb, layers, ctx, alias
+MODEL_PATHS=(); MODEL_DISPLAY=(); MODEL_QUANTS=()
+MODEL_SIZES=(); MODEL_LAYERS=(); MODEL_CTXS=(); MODEL_ALIASES=()
+while IFS=$'\t' read -r p d a q sg l c al; do
+    MODEL_PATHS+=("$p"); MODEL_DISPLAY+=("$d"); MODEL_QUANTS+=("$q")
+    MODEL_SIZES+=("$sg"); MODEL_LAYERS+=("$l"); MODEL_CTXS+=("$c")
+    MODEL_ALIASES+=("$al")
+done <<< "${MODEL_TSV}"
+
+# Default selection = largest model by on-disk size (GB column, col 5).
+# One awk pass over the TSV; MODEL_TSV is non-empty (checked above).
+DEFAULT_CHOICE="$(printf '%s\n' "${MODEL_TSV}" | awk -F'\t' '
+    BEGIN { max = -1; idx = 1 }
+    { s = $5 + 0; if (s > max) { max = s; idx = NR } }
+    END { print idx }')"
+
 # ---- Already-running guard (fail fast, merged from start_qwen4.sh) ----
-if pgrep -f llama-server >/dev/null 2>&1; then
+if [ "${DRY}" != "1" ] && pgrep -f llama-server >/dev/null 2>&1; then
     echo "[!] llama-server is already running:"
     pgrep -af llama-server || true
     echo "    Stop it first:  pkill -TERM -f llama-server"
@@ -64,44 +97,41 @@ SPEC_ARGS=()       # speculative-decoding flags
 BS_ARGS=()         # -bs (GPU/backend sampling, byte-identical) when set
 LOG="${LOG_DIR}/llama-server.log"
 
-# ---- 1. Model selection ----
+# ---- 1. Model selection (dynamic; resolution shared with benchmark.sh) ----
 echo "================================================================="
 echo "Local LLM Inference Server (Port: ${PORT})"
 echo "================================================================="
-echo "Select model to run:"
-echo "1) Qwen 2.5 Coder 32B Instruct (Default daily driver agent)"
-echo "2) DeepSeek R1 Distill Qwen 32B (Deep reasoning & thinking model)"
-echo "3) ${QWEN4_DESC}"
-if [ -z "${LLM_MODEL:-}" ]; then
-    read -rp "Choice [1-3, default: 3]: " model_choice
-    model_choice="${model_choice:-3}"
+echo "Models discovered in ${MODEL_DIR}:"
+_i=0
+for _p in "${MODEL_PATHS[@]}"; do
+    printf "  %d) %s" "$((_i + 1))" "${MODEL_DISPLAY[$_i]}"
+    if [ -n "${MODEL_QUANTS[$_i]}" ]; then printf "  [%s]" "${MODEL_QUANTS[$_i]}"; fi
+    printf "  %s GB" "${MODEL_SIZES[$_i]}"
+    if [ -n "${MODEL_LAYERS[$_i]}" ]; then printf "  %s blocks" "${MODEL_LAYERS[$_i]}"; fi
+    if [ -n "${MODEL_CTXS[$_i]}" ]; then printf "  cap ctx<=%s" "${MODEL_CTXS[$_i]}"; fi
+    if [ "$((_i + 1))" -eq "${DEFAULT_CHOICE}" ]; then printf "  <- default (largest)"; fi
+    printf "\n"
+    _i=$((_i + 1))
+done
+echo ""
+
+if [ -z "${LLM_MODEL:-}" ] && [ "${DRY}" != "1" ] && [ -t 0 ]; then
+    if [ "${#MODEL_PATHS[@]}" -eq 1 ]; then
+        model_choice=1
+    else
+        read -rp "Choice [1-${#MODEL_PATHS[@]}, default: ${DEFAULT_CHOICE} (largest)]: " model_choice
+        model_choice="${model_choice:-${DEFAULT_CHOICE}}"
+    fi
 else
-    model_choice="${LLM_MODEL}"
-    echo "[*] Model (LLM_MODEL): ${model_choice}"
+    model_choice="${LLM_MODEL:-${DEFAULT_CHOICE}}"
+    echo "[*] Model selection: ${model_choice}"
 fi
 
-if [ "$model_choice" = "2" ]; then
-    ACTIVE_MODEL="${MODEL_R1}"
-    MODEL_ALIAS="deepseek-r1-distill-qwen-32b"
-    MAX_CTX=32768
-    TOTAL_LAYERS=64
-    WEIGHT_TOTAL_GB=19
-    IS_QWEN4=0
-elif [ "$model_choice" = "3" ]; then
-    ACTIVE_MODEL="${MODEL_QWEN4}"
-    MODEL_ALIAS="qwen4-35b-a3b,qwen4"
-    # 256k context default (hybrid linear attention); override with LLM_CTX
-    MAX_CTX=262144
-    TOTAL_LAYERS=40
-    IS_QWEN4=1
-else
-    ACTIVE_MODEL="${MODEL_QWEN}"
-    MODEL_ALIAS="qwen2.5-coder-32b-instruct"
-    MAX_CTX=32768
-    TOTAL_LAYERS=64
-    WEIGHT_TOTAL_GB=19
-    IS_QWEN4=0
-fi
+# Resolution (number / substring / file path; largest file wins between quants
+# of the same model). On failure gguf_info.py prints the menu to stderr.
+MODEL_ROW="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --resolve "${model_choice}" "${MODEL_DIR}")" || exit 1
+IFS=$'\t' read -r ACTIVE_MODEL MODEL_NAME MODEL_ARCH MODEL_QUANT \
+    MODEL_SIZE_GB MODEL_LAYERS MODEL_CTX MODEL_ALIAS <<< "${MODEL_ROW}"
 
 if [ ! -f "${ACTIVE_MODEL}" ]; then
     echo "[!] Error: Model file not found at ${ACTIVE_MODEL}."
@@ -109,9 +139,62 @@ if [ ! -f "${ACTIVE_MODEL}" ]; then
     exit 1
 fi
 
+# Integer GB of weights (on-disk size) for the VRAM layer calculation.
+WEIGHT_TOTAL_GB="${MODEL_SIZE_GB%.*}"
+if [ -z "${WEIGHT_TOTAL_GB}" ] || [ "${WEIGHT_TOTAL_GB}" -lt 1 ]; then
+    WEIGHT_TOTAL_GB=1
+fi
+
+# Block count drives the dynamic layer calculator; when metadata is missing,
+# assume full offload (-ngl 99) and let llama-server report if it cannot fit.
+if [ -z "${MODEL_LAYERS}" ]; then
+    echo "[!] Warning: block count not detected for ${MODEL_NAME}; assuming full offload (-ngl 99)."
+    TOTAL_LAYERS=99
+else
+    TOTAL_LAYERS="${MODEL_LAYERS}"
+fi
+
+# Qwen4-family heuristic: those models ship MTP draft weights and get the
+# speed-mode menu (baseline/maxspeed/ngram) merged from start_qwen4.sh.
+lf_model="$(printf '%s %s %s' "${ACTIVE_MODEL}" "${MODEL_NAME}" "${MODEL_ALIAS}" | tr '[:upper:]' '[:lower:]')"
+IS_QWEN4=0
+case "${lf_model}" in
+    *qwen4*|*35b-a3b*) IS_QWEN4=1 ;;
+esac
+
+# Reference-roster context tuning (machine defaults, not model hard limits):
+#   Qwen4 family    -> 256k default (capability is 1M; 256k keeps KV sane)
+#   everything else -> 32k default for safe full-offload KV sizing.
+# The detected capability always caps the default; LLM_CTX overrides all.
+if [ "${IS_QWEN4}" = "1" ]; then
+    MAX_CTX=262144
+else
+    MAX_CTX=32768
+fi
+if [ -n "${MODEL_CTX}" ] && [ "${MODEL_CTX}" -lt "${MAX_CTX}" ]; then
+    MAX_CTX="${MODEL_CTX}"
+fi
+# LLM_CTX passes through even when it exceeds the model's detected cap:
+# upstream llama.cpp only warns "possible training context overflow" and
+# continues (src/llama-context.cpp), and some GGUFs ship YaRN scaling that
+# legitimately stretches the trained range. Warn, but do not clamp or fail.
+if [[ "${LLM_CTX:-}" =~ ^[0-9]+$ ]] && [[ "${MODEL_CTX:-}" =~ ^[0-9]+$ ]] && [ "${LLM_CTX}" -gt "${MODEL_CTX}" ]; then
+    echo "[!] Warning: LLM_CTX=${LLM_CTX} exceeds detected model cap ${MODEL_CTX}."
+    echo "[!]         llama.cpp will warn 'possible training context overflow' and continue;"
+    echo "[!]         quality may degrade past the trained range (RoPE extrapolation)."
+    echo "[!]         Passing through (legitimate for YaRN-stretched GGUFs)."
+fi
+# Effective ctx honors LLM_CTX (same precedence as the launch flag below).
+EFFECTIVE_CTX="${LLM_CTX:-${MAX_CTX}}"
+if [ -n "${MODEL_CTX}" ] && [ "${MODEL_CTX}" != "${EFFECTIVE_CTX}" ]; then
+    echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx ${EFFECTIVE_CTX} (model cap ${MODEL_CTX})"
+else
+    echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx ${EFFECTIVE_CTX}"
+fi
+
 # ---- Qwen4 speed mode: interactive prompt (skipped if LLM_KV set or non-tty) ----
 if [ "${IS_QWEN4}" = "1" ]; then
-    if [ -z "${LLM_KV:-}" ] && [ -t 0 ]; then
+    if [ -z "${LLM_KV:-}" ] && [ -t 0 ] && [ "${DRY}" != "1" ]; then
         echo ""
         echo "Qwen4 speed mode:"
         echo "  1) baseline  (q8_0 KV, no speculation)   - stable, ~120 tok/s"
@@ -168,12 +251,12 @@ echo "How much GPU VRAM (in GB) would you like to allocate to this LLM?"
 echo "  - Enter '0' for CPU-only (0 GB VRAM, 100% in System RAM)"
 echo "  - Enter a number between 4 and 23 (e.g. 8, 10, 12, 16, 22)"
 echo "  - Press Enter to use current free memory safe default (${FREE_VRAM_GB} GB)"
-if [ -z "${LLM_VRAM:-}" ]; then
+if [ -z "${LLM_VRAM:-}" ] && [ "${DRY}" != "1" ]; then
     read -rp "Target VRAM (GB) [default: ${FREE_VRAM_GB}]: " TARGET_VRAM_GB
     TARGET_VRAM_GB="${TARGET_VRAM_GB:-$FREE_VRAM_GB}"
 else
-    TARGET_VRAM_GB="${LLM_VRAM}"
-    echo "[*] Target VRAM (LLM_VRAM): ${TARGET_VRAM_GB} GB"
+    TARGET_VRAM_GB="${LLM_VRAM:-$FREE_VRAM_GB}"
+    echo "[*] Target VRAM: ${TARGET_VRAM_GB} GB"
 fi
 
 if ! [[ "${TARGET_VRAM_GB}" =~ ^[0-9]+$ ]]; then
@@ -214,6 +297,11 @@ if [ "${#SPEC_ARGS[@]}" -gt 0 ]; then echo "    - Speculation:    ${SPEC_ARGS[*]
 if [ "${#BS_ARGS[@]}" -gt 0 ]; then echo "    - GPU sampling:   -bs"; fi
 echo "    - Log:            ${LOG}"
 echo "================================================================="
+
+if [ "${DRY}" = "1" ]; then
+    echo "[dry-run] LLM_DRY_RUN=1: selection resolved above; not launching."
+    exit 0
+fi
 
 # ---- VRAM-free wait (merged from start_qwen4.sh): prevents 'failed to fit
 # params' aborts when restarting quickly after a stop (23+ GB frees slowly). ----

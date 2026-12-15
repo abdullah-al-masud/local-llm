@@ -183,13 +183,14 @@ llama.cpp resolves shard 2 automatically from shard 1 — point the server at
 
 ### 6.1 Start
 ```bash
-./scripts/start_server.sh                                    # interactive menu
-LLM_MODEL=3 LLM_KV=baseline ./scripts/start_server.sh  # Qwen4, stable
-LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh  # Qwen4, fastest (F-002 patched)
-LLM_CTX=131072 ./scripts/start_server.sh                  # smaller context window
+./scripts/start_server.sh                                    # interactive menu (auto-discovered models)
+LLM_MODEL=qwen4 LLM_KV=baseline ./scripts/start_server.sh   # Qwen4, stable
+LLM_MODEL=qwen4 LLM_KV=maxspeed ./scripts/start_server.sh   # Qwen4, fastest (F-002 patched)
+LLM_CTX=131072 ./scripts/start_server.sh                    # smaller context window
 ```
 
 Behavior worth knowing:
+- **Model discovery:** the menu is built at runtime from `LOCAL_LLM_MODEL_DIR` by reading GGUF headers only (`scripts/gguf_info.py`; see the roster with `./scripts/list_models.sh`). No hardcoded model list — any GGUF you place there is offered, split shards included. `LLM_MODEL` accepts a menu number, a case-insensitive substring of name/alias/path, or a GGUF file path; when a substring matches several quantizations of the same model, the largest file wins.
 - **Already-running guard:** refuses to start if a `llama-server` exists (prints its PID).
 - **VRAM-free wait:** 23+ GB frees slowly after a stop; the script waits (up to 180 s, `LLM_VRAM_WAIT`) instead of aborting with "failed to fit params".
 - **Health check:** waits for `/health`, then prints the confirmed `n_ctx` from `/props`.
@@ -315,7 +316,16 @@ python3 scripts/bench_llm.py --tag baseline          # A/B suite -> benchmarks/r
 python3 scripts/bench_llm.py --tag mtp --long        # include long-context suite
 python3 scripts/bench_llm.py --compare A.json B.json # diff runs (decode t/s, TTFT, output hashes)
 ./scripts/benchmark.sh <tag>                         # wrapper with health-check
+./scripts/benchmark_all.sh --all                    # bench EVERY discovered model (launches its own server per model)
 nohup ./scripts/gpu_thermal_logger.sh >/dev/null 2>&1 </dev/null &   # temp/clock sampler
+```
+
+README run-table sync (two steps — `benchmark_all.sh` refreshes
+`benchmark_summary.csv` automatically, but the README table needs both):
+
+```bash
+python3 scripts/bench_summary.py --presentation      # -> benchmarks/results/benchmark_summary_presentation.csv
+python3 scripts/update_readme_benchmarks.py          # syncs the README table between the markers (--check to verify)
 ```
 
 Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/performance/FAILURES.md)):

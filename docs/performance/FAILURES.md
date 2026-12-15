@@ -12,7 +12,7 @@
 | ID | Title | Severity | Status | Caused by |
 |---|---|---|---|---|
 | [F-001](#f-001) | MTP draft-context OOM at **startup** on q8_0 KV @ 256k | High | RESOLVED (q4_0 KV) | upstream #27569 + no VRAM headroom |
-| [F-002](#f-002) | MTP draft-context OOM at **depth (~130k)** under real load | **Critical** | **OPEN** (reverted to baseline) | draft ctx memory grows with depth; b13185 |
+| [F-002](#f-002) | MTP draft-context OOM at **depth (~130k)** under real load | **Critical** | **MITIGATED** (draft-ctx cap patch, 2026-12-15) | draft ctx memory grows with depth; b13185 |
 | [F-003](#f-003) | bench `code_greedy` returned empty output (one run) | Low | WORKAROUND | harness timing/reasoning capture |
 | [F-004](#f-004) | foreground benchmark killed by next tool command | Low | RESOLVED | process management (use `setsid`) |
 | [F-005](#f-005) | cold TTFT 13.8s looked like a prefill regression | Low | EXPLAINED | cold prompt cache + reduced ubatch |
@@ -57,7 +57,7 @@ server loaded healthy at 22,957 MiB, `n_ctx=262144`, MTP draft context created.
 
 ## F-002 — MTP draft-context OOM at depth (~130k) under real long-context load
 
-- **Date:** 2026-12-14 (session 3, ~17:37–18:03) · **Severity:** **Critical** · **Status:** **OPEN** — max-speed reverted to baseline
+- **Date:** 2026-12-14 (session 3, ~17:37–18:03) · **Severity:** **Critical** · **Status:** **MITIGATED** (2026-12-15: draft-ctx cap patch; max-speed re-enabled as launcher default)
 - **Symptom:** the max-speed server (MTP n2 + q4_0 + `-bs`) ran fine for ~13 min
   and passed all short greedy benchmarks, then began failing **real long-context
   requests**. 24 errors total; a 125k-token task was cancelled and the server shut down.
@@ -89,16 +89,26 @@ sampling. Real agent traffic (long context + non-greedy + tool grammars) hit the
 deep-context draft path and crashed. **Synthetic short-prompt benches are not
 sufficient validation.**
 
-**Resolution / current state:** server **stopped**; **baseline restored**
-(q8_0, no MTP, PID 774501) — stable, no speedup. The max-speed config remains
-built into `start_server.sh` (maxspeed mode) but **must not be used for deep sessions on b13185**.
+**Resolution / current state (2026-12-14):** server **stopped**; **baseline restored**
+(q8_0, no MTP) — stable, no speedup. The max-speed config remained built into
+`start_server.sh` (maxspeed mode) but was not safe for deep sessions on b13185.
+
+**Mitigation landed (2026-12-15):** `patches/llama-cpp-mtp-draft-ctx-cap.patch`
+caps the MTP draft context (default **131072** tokens; overridable **without
+rebuilding** via `LLAMA_MTP_DRAFT_CTX`) and, when a session grows past the cap,
+**disables speculation for that request instead of crashing** — the target
+decodes alone at baseline speed until the next request. `maxspeed` (patched
+build) is the launcher default again and is the live config. Trade-off: deep
+sessions past ~130k tokens lose MTP speed (graceful degradation, not a crash);
+use `LLM_KV=baseline` when predictable deep-session behavior matters.
 
 **Mitigations to explore (OPEN):**
 1. **Upgrade llama.cpp to b13200+/master** — newer builds fix Qwen4 kernel/MTP
    issues (#33707, #33868) and may resolve draft memory management. *Preferred.*
-2. **Cap the draft context** via the `~/local-llm-bin/llama.cpp` patch
-   (`LLAMA_MTP_DRAFT_CTX`) so the draft doesn't inherit 256k — session 1 showed
-   even 32 MiB OOM'd on q8_0; with q4_0 headroom a modest cap *might* fit.
+2. ~~**Cap the draft context** so the draft doesn't inherit 256k.~~ **DONE
+   (2026-12-15):** `patches/llama-cpp-mtp-draft-ctx-cap.patch` + the
+   `LLAMA_MTP_DRAFT_CTX` env override; deep-context requests now degrade
+   gracefully instead of crashing.
 3. **Smaller `--batch-size`** (e.g. 512) to shrink the draft's per-batch memory.
 4. **Restrict MTP to short/medium sessions** (≤ ~100k ctx), baseline for deep
    work — operational workaround, not a fix.

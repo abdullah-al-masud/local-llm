@@ -36,7 +36,35 @@
 | 17:29 | maxspeed_warm | MTP n2 + q4_0 + `-bs` | 149.1 / 195.3 / 174.9 | **warm** |
 | ~17:31 | probe | MTP n2 + q4_0 + `-bs` | **217.1 peak, 89% accept** | acceptance probe |
 | 17:37–18:03 | — | MTP under real load | — | **F-002** deep-context OOM (24×) |
-| ~18:05 | restart | q8_0, no MTP (baseline) | — | current live, PID 774501 |
+| ~18:05 | restart | q8_0, no MTP (baseline) | — | baseline restored (live at the time) |
+
+## Roster benchmark (2026-12-15, all discovered models, ctx 16384)
+
+Batch run via `./scripts/benchmark_all.sh` (fresh `llama-server` per model,
+harness defaults: `-ngl 99`, `-c 16384`, q8_0 KV). Source:
+`benchmarks/results/benchmark_summary_presentation.csv`; the README run table is
+synced from the same CSV by `scripts/update_readme_benchmarks.py`.
+
+| Model (tag) | Short decode | Code decode | Cold prefill (~2–3k tok) | Peak VRAM | Hash-stable |
+|---|---|---|---|---|---|
+| **qwen4-35b-a3b UD-IQ4_XS** | **131.0** | **134.0** | 123.5 tok/s | 19.3 GiB | yes |
+| qwen4-35b-a3b UD-IQ3_S | 131.2 | 135.3 | 114.4 tok/s | 17.4 GiB | yes |
+| qwen3.8-27b UD Q4_K_M | 49.7 | 49.6 | 1248.0 tok/s | 15.9 GiB | yes |
+| qwen2.5-coder-32b-instruct | 41.1 | 41.0 | 1348.6 tok/s | 21.1 GiB | yes |
+| deepseek-r1-distill-qwen-32b | 41.1 | 40.9 | 1150.8 tok/s | 21.1 GiB | **no** |
+| qwen2.5-coder-1.5b-instruct-q8_0 | 302.3 | 320.0 | 11812.4 tok/s | 2.5 GiB | **no** |
+
+Notes:
+- The two `no` rows mean the two greedy passes did not produce byte-identical
+  output — speed numbers are approximate for those runs; **investigation OPEN**
+  (suspect harness reasoning-content capture on those model/chat-template
+  combinations, cf. F-003).
+- These runs used the harness-launched servers (q8_0 KV, no MTP), so the Qwen4
+  numbers (~131–135 tok/s) are the *baseline-path* bar; the live max-speed
+  server adds MTP speculation on top.
+- Cold-prefill outliers from the 2026-12-14 max-speed runs (38.9 tok/s) remain
+  unexplained (F-005 class: first-request re-ingest); the 2026-12-15 cold
+  numbers above are consistent within the roster.
 
 ## Headline: decode speed (tok/s) — baseline vs max-speed
 

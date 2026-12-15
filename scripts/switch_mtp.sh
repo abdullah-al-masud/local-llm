@@ -72,4 +72,6 @@ echo "[+] Build OK."
 
 cd "${REPO_ROOT}"
 echo "[*] Starting with MTP speculation (draft-ctx cap patch active)..."
-exec env LLM_MODEL=3 LLM_KV=maxspeed ./scripts/start_server.sh
+# Resolve by name, not index: indices shift when GGUFs are added/removed, but
+# "Qwen4" matches the Qwen4-35B-A3B quants and the largest wins automatically.
+exec env LLM_MODEL=Qwen4 LLM_KV=maxspeed ./scripts/start_server.sh
