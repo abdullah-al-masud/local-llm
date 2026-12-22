@@ -225,6 +225,12 @@ scripts/eval_livecodebench.sh full --release_version release_v1   # extra args p
   limits, but keep the host otherwise idle if you care about isolation.
 - Smoke run (release_v1, 15 problems) scored **0.733** (11/15) on
   2026-12-22 — pipeline verified end to end.
+- **Full run (release_latest, 1055 problems) completed 2026-12-22 13:10:**
+  **pass@1 = 0.5213** (550/1055, single sample @ temp 0.2, ~4 h wall time,
+  exc=0). Results:
+  `benchmarks/results/livecodebench/coder-primary/20261222T131004_full_release_latest/`
+  (also browsable in the dashboard Results tab). Per-problem outcomes and the
+  full evaluation detail are in `Scenario.codegeneration_1_0.2_eval_all.json`.
 
 ---
 
