@@ -15,20 +15,26 @@ Design notes
   'custom' tier, scripts/eval_livecodebench.sh) so result layout, tokenizer
   handling, and preflight checks stay identical to CLI usage.
 - Job state lives in /tmp/eval-dashboard/jobs.json (override: EVAL_DASH_STATE);
-  a daemon thread inside the Streamlit process executes the queue sequentially.
-  State survives UI reruns and app reloads; a 'running' job whose process died
-  (e.g. app restart) is reconciled to 'failed' (and its orphan killed).
+  a daemon thread executes the queue sequentially. Engine ownership is a flock
+  on engine.lock — exactly one engine across Streamlit reruns, threads and
+  sibling processes (Streamlit re-executes module globals on every rerun, so
+  in-memory guards alone are NOT enough). State survives UI reruns and app
+  reloads; a 'running' job whose process died (e.g. app restart) is
+  reconciled to 'failed' (and its orphan killed).
 - Progress is parsed from each job's log tail (tqdm-style "N/M" fractions).
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
+import types
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -58,7 +64,10 @@ LM_TASKS = [
     ("aime25", "AIME 2025 — 30 competition math problems"),
     ("mmlu_pro", "MMLU-Pro — 12k grad-level items, 5-shot"),
     ("ifeval", "IFEval — instruction following"),
-    ("mmlu_flan_n_shot", "MMLU — broad knowledge, 5-shot"),
+    # NOTE: lm-eval >= 0.4.10 renamed the old 'mmlu_flan_n_shot' task (it no
+    # longer resolves). The generative variant is the local-completions-
+    # compatible replacement (verified against installed lm-eval 0.4.13).
+    ("mmlu_flan_n_shot_generative", "MMLU — broad knowledge, 5-shot"),
 ]
 LCB_RELEASES = ["release_latest", "release_v1", "release_v2", "release_v3",
                 "release_v4", "release_v5", "release_v6"]
@@ -76,7 +85,17 @@ def _new_job_id() -> str:
 
 
 # --- job store (file-backed, thread-locked) -----------------------------------
-_JOBS_LOCK = threading.Lock()
+# Streamlit re-executes this file top-to-bottom on every rerun, so module-level
+# globals are re-initialized each time. The lock must live in a process-wide
+# namespace instead — otherwise UI threads and engine threads end up with
+# DIFFERENT lock objects and race on jobs.json.
+_NS = sys.modules.get("__eval_dashboard_ns__")
+if _NS is None:
+    _NS = types.SimpleNamespace()
+    sys.modules["__eval_dashboard_ns__"] = _NS
+if not hasattr(_NS, "jobs_lock"):
+    _NS.jobs_lock = threading.Lock()
+_JOBS_LOCK = _NS.jobs_lock
 
 
 def load_jobs() -> list[dict]:
@@ -87,7 +106,10 @@ def load_jobs() -> list[dict]:
 
 
 def save_jobs(jobs: list[dict]) -> None:
-    tmp = JOBS_FILE.with_suffix(".json.tmp")
+    # Unique tmp name per writer: the old fixed '.json.tmp' path raced between
+    # concurrent writers and crashed the engine (FileNotFoundError on replace).
+    tmp = JOBS_FILE.with_name(
+        f"{JOBS_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(jobs, indent=2))
     tmp.replace(JOBS_FILE)
 
@@ -106,8 +128,22 @@ def get_job(job_id: str) -> dict | None:
 
 
 # --- engine (sequential background executor) ----------------------------------
-_ENGINE_THREAD: threading.Thread | None = None
-_ENGINE_LOCK = threading.Lock()
+# Engine ownership = flock on engine.lock: exactly one engine across ALL
+# Streamlit reruns/threads/processes. The owning thread keeps the handle open
+# for its lifetime; a crash releases it (finally block) so the next rerun or a
+# sibling process can restart the engine.
+ENGINE_LOCK_FILE = STATE_DIR / "engine.lock"
+
+
+def _acquire_engine_lock():
+    """Return an open handle holding the engine flock, or None if owned elsewhere."""
+    fh = open(ENGINE_LOCK_FILE, "a+")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fh
+    except OSError:
+        fh.close()
+        return None
 
 
 def _pid_alive(pid: int | None) -> bool:
@@ -152,6 +188,20 @@ def _server_up(port: int) -> bool:
         return False
 
 
+def _free_vram_gb() -> float | None:
+    """Free GPU memory in GB, or None when nvidia-smi is unavailable."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10)
+        if out.returncode == 0 and out.stdout.strip():
+            return int(out.stdout.strip().splitlines()[0]) / 1024.0
+    except (subprocess.SubprocessError, ValueError, IndexError):
+        pass
+    return None
+
+
 def _run_switch(job: dict) -> bool:
     """Stop the current llama-server and start the one for job['model_path'].
 
@@ -185,9 +235,19 @@ def _run_switch(job: dict) -> bool:
                 time.sleep(1)
         _engine_note(job, "old server stopped; waiting 5s for VRAM release")
         time.sleep(5)
+    # Clamp the VRAM target to what is physically free (minus 1 GB reserve):
+    # requesting more than exists made llama-server abort with a CUDA OOM core
+    # dump (observed 2026-12-22: 24 GB requested, ~22 GB free on RTX 3090 Ti).
+    vram = int(job["vram"])
+    free = _free_vram_gb()
+    if free is not None and vram > free - 1:
+        clamped = max(1, int(free) - 1)
+        _engine_note(job, f"VRAM clamp: requested {vram}GB but only {free:.1f}GB "
+                          f"free -> asking start_server.sh for {clamped}GB")
+        vram = clamped
     env = {**os.environ,
            "LLM_MODEL": job["model_path"],
-           "LLM_VRAM": str(job["vram"]),
+           "LLM_VRAM": str(vram),
            "LLM_KV": job["kv"]}
     if job.get("ctx"):
         env["LLM_CTX"] = str(job["ctx"])
@@ -213,8 +273,8 @@ def _run_switch(job: dict) -> bool:
     return False
 
 
-def engine_loop() -> None:
-    # Reconcile jobs left 'running' by a previous app instance: kill orphans.
+def _reconcile_running_jobs() -> None:
+    """Jobs left 'running' by a previous app instance: kill orphans, mark failed."""
     with _JOBS_LOCK:
         jobs = load_jobs()
         changed = False
@@ -231,65 +291,90 @@ def engine_loop() -> None:
         if changed:
             save_jobs(jobs)
 
-    while True:
-        job = None
-        with _JOBS_LOCK:
-            jobs = load_jobs()
-            for j in jobs:
-                if j["status"] == "queued":
-                    job = j
-                    break
-            if job is not None:
-                job["status"] = "running"
-                job["started"] = _iso()
-                job["pid"] = None
+
+def _claim_next_job() -> dict | None:
+    with _JOBS_LOCK:
+        jobs = load_jobs()
+        for j in jobs:
+            if j["status"] == "queued":
+                j["status"] = "running"
+                j["started"] = _iso()
+                j["pid"] = None
                 save_jobs(jobs)
-        if job is None:
-            time.sleep(2)
-            continue
+                return j
+    return None
 
-        try:
-            if job["kind"] == "switch":
-                ok = _run_switch(job)
-                cur = get_job(job["id"]) or {}
-                if cur.get("cancel_requested"):
-                    update_job(job["id"], status="cancelled", finished=_iso())
-                else:
-                    update_job(job["id"], status="done" if ok else "failed",
-                               finished=_iso(), rc=0 if ok else 1)
-                continue
 
-            with open(job["log"], "a") as fh:
-                proc = subprocess.Popen(
-                    job["cmd"], env=job.get("env"),
-                    stdout=fh, stderr=subprocess.STDOUT,
-                    start_new_session=True, cwd=str(REPO))
-            update_job(job["id"], pid=proc.pid)
-            _engine_note(job, "started: " + " ".join(job["cmd"]))
-            while proc.poll() is None:
-                cur = get_job(job["id"]) or {}
-                if cur.get("cancel_requested"):
-                    _kill_group(proc.pid)
-                    break
-                time.sleep(2)
-            rc = proc.wait()
+def _run_one_job(job: dict) -> None:
+    try:
+        if job["kind"] == "switch":
+            ok = _run_switch(job)
             cur = get_job(job["id"]) or {}
             if cur.get("cancel_requested"):
-                update_job(job["id"], status="cancelled", finished=_iso(), rc=rc)
+                update_job(job["id"], status="cancelled", finished=_iso())
             else:
-                update_job(job["id"], status="done" if rc == 0 else "failed",
-                           finished=_iso(), rc=rc)
-        except Exception as exc:  # noqa: BLE001 — keep the engine alive
-            _engine_note(job, f"engine error: {exc!r}")
-            update_job(job["id"], status="failed", finished=_iso(), rc=-1)
+                update_job(job["id"], status="done" if ok else "failed",
+                           finished=_iso(), rc=0 if ok else 1)
+            return
+
+        with open(job["log"], "a") as fh:
+            proc = subprocess.Popen(
+                job["cmd"], env=job.get("env"),
+                stdout=fh, stderr=subprocess.STDOUT,
+                start_new_session=True, cwd=str(REPO))
+        update_job(job["id"], pid=proc.pid)
+        _engine_note(job, "started: " + " ".join(job["cmd"]))
+        while proc.poll() is None:
+            cur = get_job(job["id"]) or {}
+            if cur.get("cancel_requested"):
+                _kill_group(proc.pid)
+                break
+            time.sleep(2)
+        rc = proc.wait()
+        cur = get_job(job["id"]) or {}
+        if cur.get("cancel_requested"):
+            update_job(job["id"], status="cancelled", finished=_iso(), rc=rc)
+        else:
+            update_job(job["id"], status="done" if rc == 0 else "failed",
+                       finished=_iso(), rc=rc)
+    except Exception as exc:  # noqa: BLE001 — keep the engine alive
+        _engine_note(job, f"engine error: {exc!r}")
+        update_job(job["id"], status="failed", finished=_iso(), rc=-1)
+
+
+def engine_loop(lock_fh) -> None:
+    """Sequential queue executor; releases the engine flock when it stops/crashes."""
+    try:
+        try:
+            _reconcile_running_jobs()
+        except Exception as exc:  # noqa: BLE001 — reconcile must not kill engine
+            try:
+                with open(LOGS_DIR / "engine.log", "a") as fh:
+                    fh.write(f"[{_iso()}] reconcile error: {exc!r}\n")
+            except OSError:
+                pass
+        while True:
+            job = _claim_next_job()
+            if job is None:
+                time.sleep(2)
+                continue
+            _run_one_job(job)
+    finally:
+        try:
+            lock_fh.close()
+        except OSError:
+            pass
 
 
 def ensure_engine() -> None:
-    global _ENGINE_THREAD
-    with _ENGINE_LOCK:
-        if _ENGINE_THREAD is None or not _ENGINE_THREAD.is_alive():
-            _ENGINE_THREAD = threading.Thread(target=engine_loop, daemon=True)
-            _ENGINE_THREAD.start()
+    # Called on every Streamlit rerun. The flock makes this a no-op while any
+    # engine (this process or a sibling dashboard) owns the queue; a crashed
+    # engine releases the lock, so the next rerun transparently restarts it.
+    fh = _acquire_engine_lock()
+    if fh is None:
+        return
+    threading.Thread(target=engine_loop, args=(fh,), daemon=True,
+                     name="eval-engine").start()
 
 
 def cancel_job(job_id: str) -> None:
