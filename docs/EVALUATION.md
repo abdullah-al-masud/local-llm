@@ -225,3 +225,55 @@ scripts/eval_livecodebench.sh full --release_version release_v1   # extra args p
   limits, but keep the host otherwise idle if you care about isolation.
 - Smoke run (release_v1, 15 problems) scored **0.733** (11/15) on
   2026-12-22 — pipeline verified end to end.
+
+---
+
+## 7. Eval dashboard (GUI)
+
+`scripts/eval_dashboard.py` (+ launcher `scripts/eval_dashboard.sh`) is a
+Streamlit app that wraps the CLI harnesses from §1–§6 behind a browser UI:
+
+```bash
+./scripts/eval_dashboard.sh            # http://127.0.0.1:8501
+DASH_PORT=9000 DASH_BROWSER=1 ./scripts/eval_dashboard.sh
+```
+
+The launcher creates `.venv-dash/` (Python 3.11 + `streamlit` + `requests`,
+gitignored via `.venv-*/`) on first run, then serves the UI headless on
+`127.0.0.1`.
+
+**What it does**
+
+- **Sidebar** — shows the live llama-server status on a configurable port
+  (default `8080`), lists discovered GGUFs (`scripts/list_models.sh --json`),
+  and lets you multi-select models and benchmarks: any lm-eval task from §1
+  (with `--limit`, concurrency, timeout, tokenizer overrides) and/or
+  LiveCodeBench (smoke/full + release picker). GPQA Diamond is excluded
+  (gated dataset), matching §1.
+- **▶ Queue runs** — jobs are appended to a file-backed queue
+  (`/tmp/eval-dashboard/jobs.json`, override `EVAL_DASH_STATE`) and executed
+  **sequentially** by a daemon thread inside the Streamlit process. Each job
+  delegates to the existing wrappers (`scripts/eval_quality.sh custom`,
+  `scripts/eval_livecodebench.sh`) so result layout, tokenizer handling and
+  preflight checks stay identical to CLI usage.
+- **Runs tab** — live progress bars parsed from each job's log tail
+  (tqdm-style `N/M` fractions), log tail view, cancel button, and status
+  counters; auto-refreshes every 3 s via `st.fragment`.
+- **Results tab** — scans `benchmarks/results/eval/**/results_*.json` and
+  `benchmarks/results/livecodebench/*/*/Scenario.*_eval.json` into one
+  filterable table (model / benchmark / metric / value / date) with CSV
+  download.
+
+**Design notes / caveats**
+
+- One llama-server instance serves ONE model at a time, so evaluating several
+  models requires server switches. That is **opt-in** ("Auto-switch server
+  between models" checkbox): the dashboard SIGTERMs the running server, waits
+  for VRAM release, then launches `scripts/start_server.sh` with
+  `LLM_MODEL`/`LLM_VRAM`/`LLM_KV`/`LLM_CTX` and health-polls `/v1/models`
+  (up to 25 min). It **interrupts any in-flight requests** — don't enable it
+  while other evals are using the server. Without it, models that aren't
+  currently served are skipped with a warning.
+- Job state survives UI reloads; on app restart, jobs left `running` are
+  reconciled to `failed` and orphaned process groups are killed.
+- Logs live in `/tmp/eval-dashboard/logs/<job-id>.log`.

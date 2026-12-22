@@ -1,0 +1,730 @@
+# scripts/eval_dashboard.py
+"""Streamlit dashboard: pick local models + benchmarks, run quality evals,
+watch live progress, and browse saved results.
+
+Launch with scripts/eval_dashboard.sh (creates .venv-dash on first run),
+then open http://127.0.0.1:8501.
+
+Design notes
+------------
+- One llama-server instance serves ONE model at a time, so evaluating several
+  models requires server switches (stop -> start_server.sh -> health poll).
+  Switching is OPT-IN (sidebar checkbox) and interrupts any in-flight requests
+  to the eval port — do not enable it while other runs are using the server.
+- Eval jobs delegate to the existing wrappers (scripts/eval_quality.sh with the
+  'custom' tier, scripts/eval_livecodebench.sh) so result layout, tokenizer
+  handling, and preflight checks stay identical to CLI usage.
+- Job state lives in /tmp/eval-dashboard/jobs.json (override: EVAL_DASH_STATE);
+  a daemon thread inside the Streamlit process executes the queue sequentially.
+  State survives UI reruns and app reloads; a 'running' job whose process died
+  (e.g. app restart) is reconciled to 'failed' (and its orphan killed).
+- Progress is parsed from each job's log tail (tqdm-style "N/M" fractions).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import requests
+import streamlit as st
+
+# --- paths / constants --------------------------------------------------------
+REPO = Path(__file__).resolve().parent.parent
+SCRIPTS = REPO / "scripts"
+RESULTS_ROOT = REPO / "benchmarks" / "results"
+STATE_DIR = Path(os.environ.get("EVAL_DASH_STATE", "/tmp/eval-dashboard"))
+JOBS_FILE = STATE_DIR / "jobs.json"
+LOGS_DIR = STATE_DIR / "logs"
+
+STATE_DIR.mkdir(parents=True, exist_ok=True)
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
+
+LM_TASKS = [
+    ("humaneval", "HumanEval — 164 Python problems, pass@1"),
+    ("humaneval_plus", "HumanEval+ — HumanEval with hardened tests"),
+    ("mbpp", "MBPP — 510 practical Python problems"),
+    ("mbpp_plus", "MBPP+ — MBPP with rewritten tests"),
+    ("gsm8k", "GSM8K — grade-school math, 5-shot CoT"),
+    ("gsm8k_platinum", "GSM8K Platinum — re-annotated GSM8K"),
+    ("aime25", "AIME 2025 — 30 competition math problems"),
+    ("mmlu_pro", "MMLU-Pro — 12k grad-level items, 5-shot"),
+    ("ifeval", "IFEval — instruction following"),
+    ("mmlu_flan_n_shot", "MMLU — broad knowledge, 5-shot"),
+]
+LCB_RELEASES = ["release_latest", "release_v1", "release_v2", "release_v3",
+                "release_v4", "release_v5", "release_v6"]
+TERMINAL_STATUSES = ("done", "failed", "cancelled")
+STATUS_ICON = {"queued": "⏳", "running": "🔄", "done": "✅",
+               "failed": "❌", "cancelled": "🚫"}
+
+
+def _iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _new_job_id() -> str:
+    return datetime.now().strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:4]
+
+
+# --- job store (file-backed, thread-locked) -----------------------------------
+_JOBS_LOCK = threading.Lock()
+
+
+def load_jobs() -> list[dict]:
+    try:
+        return json.loads(JOBS_FILE.read_text())
+    except Exception:  # noqa: BLE001 — missing/corrupt state == empty queue
+        return []
+
+
+def save_jobs(jobs: list[dict]) -> None:
+    tmp = JOBS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(jobs, indent=2))
+    tmp.replace(JOBS_FILE)
+
+
+def update_job(job_id: str, **fields) -> None:
+    with _JOBS_LOCK:
+        jobs = load_jobs()
+        for j in jobs:
+            if j["id"] == job_id:
+                j.update(fields)
+        save_jobs(jobs)
+
+
+def get_job(job_id: str) -> dict | None:
+    return next((j for j in load_jobs() if j["id"] == job_id), None)
+
+
+# --- engine (sequential background executor) ----------------------------------
+_ENGINE_THREAD: threading.Thread | None = None
+_ENGINE_LOCK = threading.Lock()
+
+
+def _pid_alive(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _engine_note(job: dict, msg: str) -> None:
+    try:
+        with open(job["log"], "a") as fh:
+            fh.write(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}\n")
+    except OSError:
+        pass
+
+
+def _kill_group(pid: int) -> None:
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGTERM)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
+def _pgrep_llama_server() -> list[int]:
+    out = subprocess.run(["pgrep", "-f", "llama-server"],
+                         capture_output=True, text=True).stdout
+    return [int(p) for p in out.split()]
+
+
+def _server_up(port: int) -> bool:
+    try:
+        return requests.get(f"http://127.0.0.1:{port}/v1/models",
+                            timeout=3).status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def _run_switch(job: dict) -> bool:
+    """Stop the current llama-server and start the one for job['model_path'].
+
+    Returns True when the server answers /v1/models again. Aborts early (False)
+    if cancel was requested.
+    """
+    port = int(job["port"])
+    _engine_note(job, f"switch requested -> {job.get('model_path')}")
+    pids = _pgrep_llama_server()
+    if pids:
+        _engine_note(job, f"stopping llama-server pid(s) {pids} (SIGTERM)")
+        for p in pids:
+            try:
+                os.kill(p, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        deadline = time.time() + 90
+        while time.time() < deadline and _server_up(port):
+            if job.get("cancel_requested"):
+                return False
+            time.sleep(2)
+        if _server_up(port):
+            _engine_note(job, "still up after 90s — SIGKILL")
+            for p in _pgrep_llama_server():
+                try:
+                    os.kill(p, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            deadline = time.time() + 30
+            while time.time() < deadline and _server_up(port):
+                time.sleep(1)
+        _engine_note(job, "old server stopped; waiting 5s for VRAM release")
+        time.sleep(5)
+    env = {**os.environ,
+           "LLM_MODEL": job["model_path"],
+           "LLM_VRAM": str(job["vram"]),
+           "LLM_KV": job["kv"]}
+    if job.get("ctx"):
+        env["LLM_CTX"] = str(job["ctx"])
+    _engine_note(job, "launching scripts/start_server.sh (non-interactive)")
+    with open(job["log"], "a") as fh:
+        proc = subprocess.Popen(
+            ["bash", str(SCRIPTS / "start_server.sh")],
+            env=env, stdout=fh, stderr=subprocess.STDOUT,
+            start_new_session=True, cwd=str(REPO))
+    deadline = time.time() + 1500
+    while time.time() < deadline:
+        if _server_up(port):
+            _engine_note(job, "server healthy — switch complete")
+            return True
+        if job.get("cancel_requested"):
+            _engine_note(job, "cancel requested during switch")
+            return False
+        if proc.poll() is not None:
+            _engine_note(job, f"start_server.sh exited rc={proc.returncode}")
+            return False
+        time.sleep(5)
+    _engine_note(job, "health-check timeout after 1500s")
+    return False
+
+
+def engine_loop() -> None:
+    # Reconcile jobs left 'running' by a previous app instance: kill orphans.
+    with _JOBS_LOCK:
+        jobs = load_jobs()
+        changed = False
+        for j in jobs:
+            if j["status"] == "running":
+                pid = j.get("pid")
+                if _pid_alive(pid):
+                    _kill_group(pid)
+                    _engine_note(j, f"engine restart: killing orphan pid {pid}")
+                j["status"] = "failed"
+                j["finished"] = _iso()
+                j["rc"] = j.get("rc", -1)
+                changed = True
+        if changed:
+            save_jobs(jobs)
+
+    while True:
+        job = None
+        with _JOBS_LOCK:
+            jobs = load_jobs()
+            for j in jobs:
+                if j["status"] == "queued":
+                    job = j
+                    break
+            if job is not None:
+                job["status"] = "running"
+                job["started"] = _iso()
+                job["pid"] = None
+                save_jobs(jobs)
+        if job is None:
+            time.sleep(2)
+            continue
+
+        try:
+            if job["kind"] == "switch":
+                ok = _run_switch(job)
+                cur = get_job(job["id"]) or {}
+                if cur.get("cancel_requested"):
+                    update_job(job["id"], status="cancelled", finished=_iso())
+                else:
+                    update_job(job["id"], status="done" if ok else "failed",
+                               finished=_iso(), rc=0 if ok else 1)
+                continue
+
+            with open(job["log"], "a") as fh:
+                proc = subprocess.Popen(
+                    job["cmd"], env=job.get("env"),
+                    stdout=fh, stderr=subprocess.STDOUT,
+                    start_new_session=True, cwd=str(REPO))
+            update_job(job["id"], pid=proc.pid)
+            _engine_note(job, "started: " + " ".join(job["cmd"]))
+            while proc.poll() is None:
+                cur = get_job(job["id"]) or {}
+                if cur.get("cancel_requested"):
+                    _kill_group(proc.pid)
+                    break
+                time.sleep(2)
+            rc = proc.wait()
+            cur = get_job(job["id"]) or {}
+            if cur.get("cancel_requested"):
+                update_job(job["id"], status="cancelled", finished=_iso(), rc=rc)
+            else:
+                update_job(job["id"], status="done" if rc == 0 else "failed",
+                           finished=_iso(), rc=rc)
+        except Exception as exc:  # noqa: BLE001 — keep the engine alive
+            _engine_note(job, f"engine error: {exc!r}")
+            update_job(job["id"], status="failed", finished=_iso(), rc=-1)
+
+
+def ensure_engine() -> None:
+    global _ENGINE_THREAD
+    with _ENGINE_LOCK:
+        if _ENGINE_THREAD is None or not _ENGINE_THREAD.is_alive():
+            _ENGINE_THREAD = threading.Thread(target=engine_loop, daemon=True)
+            _ENGINE_THREAD.start()
+
+
+def cancel_job(job_id: str) -> None:
+    with _JOBS_LOCK:
+        jobs = load_jobs()
+        for j in jobs:
+            if j["id"] != job_id or j["status"] not in ("queued", "running"):
+                continue
+            if j["status"] == "queued":
+                j["status"] = "cancelled"
+                j["finished"] = _iso()
+            else:
+                j["cancel_requested"] = True
+                if j.get("pid"):
+                    _kill_group(j["pid"])
+        save_jobs(jobs)
+
+
+def clear_finished() -> None:
+    with _JOBS_LOCK:
+        jobs = load_jobs()
+        save_jobs([j for j in jobs if j["status"] not in TERMINAL_STATUSES])
+
+
+# --- server / model discovery ---------------------------------------------------
+def probe_server(port: int) -> dict | None:
+    try:
+        r = requests.get(f"http://127.0.0.1:{port}/v1/models", timeout=3)
+        if r.status_code != 200:
+            return None
+        body = r.json()
+        data = body.get("data") or body.get("models") or []
+        if not data:
+            return None
+        d = data[0]
+        meta = d.get("meta") or {}
+        return {
+            "id": d.get("id") or d.get("name") or "?",
+            "aliases": [a for a in (d.get("aliases") or []) if a],
+            "ftype": meta.get("ftype", ""),
+            "n_ctx": meta.get("n_ctx"),
+        }
+    except (requests.RequestException, ValueError):
+        return None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def discover_models() -> list[dict]:
+    try:
+        out = subprocess.run(
+            ["bash", str(SCRIPTS / "list_models.sh"), "--json"],
+            capture_output=True, text=True, timeout=120, cwd=str(REPO))
+        return json.loads(out.stdout) if out.returncode == 0 else []
+    except (subprocess.SubprocessError, json.JSONDecodeError):
+        return []
+
+
+def model_label(m: dict) -> str:
+    return f"{m['name']} · {m['quant']} · {m['size_label']}"
+
+
+def model_tag(m: dict) -> str:
+    slug = m.get("alias", "").split(",")[0].strip()
+    return slug or re.sub(r"[^a-z0-9]+", "-", m["name"].lower()).strip("-")
+
+
+def is_served(m: dict, served: dict | None) -> bool:
+    """Best-effort: does the currently-served model match this GGUF?
+
+    The server always adds the 'coder-primary' alias, so it is ignored here;
+    matching uses the model's own aliases from GGUF discovery.
+    """
+    if not served:
+        return False
+    served_ids = {served["id"].lower()} | {a.lower() for a in served["aliases"]}
+    served_ids.discard("coder-primary")
+    alias_set = {a.strip().lower() for a in m.get("alias", "").split(",") if a.strip()}
+    return bool(served_ids & alias_set)
+
+
+# --- job builders ---------------------------------------------------------------
+def _base_job(kind: str, tag: str, label: str) -> dict:
+    jid = _new_job_id()
+    return {
+        "id": jid, "kind": kind, "model": tag, "label": label,
+        "log": str(LOGS_DIR / f"{jid}.log"),
+        "cmd": None, "env": None, "pid": None, "status": "queued",
+        "created": _iso(), "started": None, "finished": None, "rc": None,
+        "cancel_requested": False,
+    }
+
+
+def make_switch_job(m: dict, port: int, vram: int, kv: str, ctx: int) -> dict:
+    job = _base_job("switch", model_tag(m),
+                    f"switch server → {m['name']} ({m['quant']})")
+    job.update({"model_path": m["path"], "port": port, "vram": vram,
+                "kv": kv, "ctx": ctx or None})
+    return job
+
+
+def make_lmeval_job(tag: str, port: int, tasks: list[str], opts: dict) -> dict:
+    job = _base_job("lmeval", tag, "lm-eval: " + "+".join(tasks))
+    cmd = ["bash", str(SCRIPTS / "eval_quality.sh"), "custom"]
+    if opts["limit"]:
+        cmd += ["--limit", str(opts["limit"])]
+    env = {**os.environ,
+           "EVAL_PORT": str(port), "EVAL_MODEL": tag,
+           "EVAL_TASKS": " ".join(tasks),
+           "EVAL_CONCURRENCY": str(opts["concurrency"]),
+           "EVAL_TIMEOUT": str(opts["timeout"])}
+    if opts["tokenizer"]:
+        env["EVAL_TOKENIZER"] = opts["tokenizer"]
+    job.update({"cmd": cmd, "env": env})
+    return job
+
+
+def make_lcb_job(tag: str, port: int, mode: str, release: str) -> dict:
+    job = _base_job("lcb", tag, f"LiveCodeBench {mode} ({release})")
+    job.update({
+        "cmd": ["bash", str(SCRIPTS / "eval_livecodebench.sh"), mode],
+        "env": {**os.environ, "LCB_PORT": str(port), "LCB_MODEL": tag,
+                "LCB_RELEASE": release},
+    })
+    return job
+
+
+# --- progress / log helpers ------------------------------------------------------
+def parse_progress(log_path: str) -> dict | None:
+    try:
+        size = os.path.getsize(log_path)
+        with open(log_path, "rb") as fh:
+            fh.seek(max(0, size - 16384))
+            tail = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    matches = re.findall(r"(\d{1,7})\s*/\s*(\d{1,7})", tail)
+    if not matches:
+        return None
+    done, total = int(matches[-1][0]), int(matches[-1][1])
+    if total <= 0 or done > total:
+        return None
+    return {"done": done, "total": total, "pct": done / total}
+
+
+def tail_lines(log_path: str, n: int = 40) -> str:
+    try:
+        size = os.path.getsize(log_path)
+        with open(log_path, "rb") as fh:
+            fh.seek(max(0, size - 32768))
+            text = fh.read().decode("utf-8", "replace")
+        lines = [ln.rstrip("\r") for ln in text.splitlines() if ln.strip()]
+        return "\n".join(lines[-n:])
+    except OSError:
+        return "(no log yet)"
+
+
+def _elapsed(job: dict) -> str:
+    if not job.get("started"):
+        return "-"
+    start = datetime.fromisoformat(job["started"])
+    end = datetime.fromisoformat(job["finished"]) if job.get("finished") \
+        else datetime.now()
+    secs = int((end - start).total_seconds())
+    return f"{secs // 60}m{secs % 60:02d}s"
+
+
+# --- results scanning -------------------------------------------------------------
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _stamp_to_date(run: str) -> str:
+    m = re.match(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})", run)
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)} {m.group(4)}:{m.group(5)}:{m.group(6)}" if m else ""
+
+
+def scan_results() -> pd.DataFrame:
+    rows = []
+    for f in sorted(RESULTS_ROOT.glob("eval/**/results_*.json"),
+                    key=_mtime, reverse=True):
+        rel = f.relative_to(RESULTS_ROOT).parts  # eval/<tag>/<run>/[<model>/]file
+        if len(rel) < 3:
+            continue
+        tag, run = rel[1], rel[2]
+        try:
+            d = json.loads(f.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        date_raw = d.get("date", "")
+        if isinstance(date_raw, (int, float)):
+            date = datetime.fromtimestamp(date_raw).strftime("%Y-%m-%d %H:%M:%S")
+        else:
+            date = str(date_raw)[:19].replace("T", " ")
+        results = d.get("results")
+        if not isinstance(results, dict):
+            continue
+        for task, metrics in results.items():
+            if not isinstance(metrics, dict):
+                continue
+            for k, v in metrics.items():
+                if (isinstance(v, (int, float)) and not isinstance(v, bool)
+                        and "_stderr" not in k and k != "sample_len"):
+                    rows.append({"kind": "lm-eval", "model": tag, "run": run,
+                                 "benchmark": task, "metric": k,
+                                 "value": round(float(v), 4), "date": date,
+                                 "n_problems": None, "path": str(f)})
+    for f in sorted(RESULTS_ROOT.glob("livecodebench/*/*/Scenario.*_eval.json"),
+                    key=_mtime, reverse=True):
+        rel = f.relative_to(RESULTS_ROOT).parts  # livecodebench/<tag>/<run>/file
+        if len(rel) < 3:
+            continue
+        tag, run = rel[1], rel[2]
+        try:
+            d = json.loads(f.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not (isinstance(d, list) and d and isinstance(d[0], dict)):
+            continue
+        acc = d[0].get("pass@1")
+        if not isinstance(acc, (int, float)):
+            continue
+        detail = d[0].get("detail", {}).get("pass@1", {})
+        rows.append({"kind": "livecodebench", "model": tag, "run": run,
+                     "benchmark": "codegeneration", "metric": "pass@1",
+                     "value": round(float(acc), 4),
+                     "date": _stamp_to_date(run),
+                     "n_problems": len(detail) if isinstance(detail, dict) else None,
+                     "path": str(f)})
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df = df.sort_values("date", ascending=False).reset_index(drop=True)
+    return df
+
+
+# --- UI -------------------------------------------------------------------------
+def main() -> None:
+    st.set_page_config(page_title="Local LLM Eval Dashboard",
+                       page_icon="📊", layout="wide")
+    ensure_engine()
+
+    # ---- sidebar: server ----
+    with st.sidebar:
+        st.header("🖥️ Server")
+        port = st.number_input("llama-server port", min_value=1024,
+                               max_value=65535, value=8080, step=1)
+        served = probe_server(int(port))
+        if served:
+            st.success(f"Serving: **{served['id']}**"
+                       + (f" — {served['ftype']}" if served["ftype"] else ""))
+            st.caption("aliases: " + ", ".join(served["aliases"]))
+        else:
+            st.error(f"No llama-server responding on :{port}")
+            st.caption("Start one with ./scripts/start_server.sh")
+
+        st.header("🧠 Models")
+        models = discover_models()
+        if st.button("🔄 Refresh model list"):
+            st.cache_data.clear()
+            st.rerun()
+        if not models:
+            st.warning("No GGUF models discovered (scripts/list_models.sh).")
+            selected_models = []
+        else:
+            labels = {model_label(m): m for m in models}
+            served_match = next((m for m in models if is_served(m, served)), None)
+            default = [model_label(served_match)] if served_match else []
+            chosen = st.multiselect(
+                "Models to eval (sequential)", list(labels),
+                default=[d for d in default if d in labels])
+            selected_models = [labels[c] for c in chosen]
+
+            auto_switch = st.checkbox(
+                "Auto-switch server between models", value=False,
+                help="Stops the current llama-server and loads the next model "
+                     "via start_server.sh. Interrupts any in-flight requests!")
+            vram, kv, ctx = 22, "maxspeed", 0
+            if auto_switch:
+                st.warning("⚠️ Switching STOPS the running server (in-flight "
+                           "requests are interrupted) and takes minutes for "
+                           "large models.")
+                vram = st.number_input("VRAM target (GB)", 1, 128, 22)
+                kv = st.selectbox("KV mode (Qwen4 only)",
+                                  ["maxspeed", "baseline", "ngram"], 0)
+                ctx = st.number_input("Context override (0 = script default)",
+                                      0, 1048576, 0, step=4096)
+
+        st.header("📋 Benchmarks")
+        task_names = [t for t, _ in LM_TASKS]
+        task_desc = dict(LM_TASKS)
+        tasks = st.multiselect("lm-eval tasks", task_names,
+                               format_func=lambda t: task_desc.get(t, t))
+        lcb_on = st.checkbox("LiveCodeBench (code generation)")
+        lcb_mode, lcb_release = "smoke", "release_latest"
+        if lcb_on:
+            lcb_mode = st.radio("LCB mode", ["smoke", "full"], horizontal=True,
+                                help="smoke = 15 problems (--debug); "
+                                     "full = whole release")
+            lcb_release = st.selectbox("LCB release", LCB_RELEASES)
+        st.caption("GPQA Diamond excluded — gated HF dataset.")
+
+        st.header("⚙️ Options")
+        limit = st.number_input("--limit (0 = full benchmark)", 0, 100000, 0,
+                                step=5, help="Caps samples per task "
+                                "(lm-eval only).")
+        concurrency = st.number_input("lm-eval concurrency", 1, 32, 2)
+        timeout = st.number_input("lm-eval per-request timeout (s)", 30, 7200, 900)
+        tokenizer = st.text_input(
+            "Tokenizer (local path or HF repo id)",
+            help="Blank = wrapper default (Qwen4-35B-A3B tokenizer-compat — "
+                 "correct ONLY for Qwen4 models). For other models enter a "
+                 "local tokenizer dir or an HF repo id.")
+
+        can_run = bool(selected_models) and (bool(tasks) or lcb_on)
+        queue_clicked = st.button("▶ Queue runs", type="primary",
+                                  disabled=not can_run, width="stretch")
+        if not selected_models:
+            st.caption("Select at least one model.")
+        elif not (tasks or lcb_on):
+            st.caption("Select at least one benchmark.")
+
+    # ---- queueing ----
+    if queue_clicked:
+        jobs, warnings = [], []
+        for m in selected_models:
+            tag = model_tag(m)
+            matched = is_served(m, served)
+            if not matched:
+                if not auto_switch:
+                    warnings.append(
+                        f"**{tag}**: not the model being served — skipped "
+                        "(enable auto-switch to run it).")
+                    continue
+                jobs.append(make_switch_job(m, int(port), int(vram), kv, int(ctx)))
+            if tasks:
+                if not tokenizer.strip() and "qwen4" not in m["name"].lower():
+                    warnings.append(
+                        f"**{tag}**: lm-eval tokenizer left blank — the Qwen4 "
+                        "default tokenizer will be used (possibly wrong).")
+                jobs.append(make_lmeval_job(tag, int(port), tasks, {
+                    "limit": int(limit), "concurrency": int(concurrency),
+                    "timeout": int(timeout), "tokenizer": tokenizer.strip()}))
+            if lcb_on:
+                jobs.append(make_lcb_job(tag, int(port), lcb_mode, lcb_release))
+        if jobs:
+            with _JOBS_LOCK:
+                save_jobs(load_jobs() + jobs)
+            st.session_state.flash = (
+                f"Queued {len(jobs)} job(s): " + "; ".join(j["label"] for j in jobs))
+        if warnings:
+            st.session_state.flash_warn = warnings
+        st.rerun()
+
+    # ---- main area ----
+    st.title("📊 Local LLM Eval Dashboard")
+    flash = st.session_state.pop("flash", None)
+    if flash:
+        st.success(flash)
+    warns = st.session_state.pop("flash_warn", None)
+    for w in warns or []:
+        st.warning(w)
+
+    tab_runs, tab_results = st.tabs(["🔄 Runs", "📈 Results"])
+
+    with tab_runs:
+        @st.fragment(run_every="3s")
+        def runs_panel() -> None:
+            jobs = load_jobs()
+            if not jobs:
+                st.info("No jobs yet — pick models + benchmarks in the sidebar "
+                        "and hit **Queue runs**.")
+                return
+            counts = {s: sum(1 for j in jobs if j["status"] == s)
+                      for s in ("queued", "running", "done", "failed", "cancelled")}
+            c = st.columns(5)
+            for col, (s, n) in zip(c, counts.items()):
+                col.metric(f"{STATUS_ICON.get(s, '')} {s}", n)
+            df = pd.DataFrame([{
+                "id": j["id"][-9:], "model": j["model"], "benchmark": j["label"],
+                "status": f"{STATUS_ICON.get(j['status'], '')} {j['status']}",
+                "elapsed": _elapsed(j), "rc": j.get("rc"),
+            } for j in jobs])
+            st.dataframe(df, width="stretch", hide_index=True,
+                         height=min(400, 40 + 35 * len(jobs)))
+
+            for j in [j for j in jobs if j["status"] == "running"]:
+                st.subheader(f"{STATUS_ICON['running']} {j['label']}")
+                prog = parse_progress(j["log"])
+                if prog:
+                    st.progress(prog["pct"],
+                                text=f"{prog['done']}/{prog['total']} "
+                                     f"({prog['pct']:.0%})")
+                else:
+                    st.progress(0.0, text="starting / no progress yet…")
+                st.code(tail_lines(j["log"]), language="text", height=260)
+                st.button("🚫 Cancel job", key=f"cancel_{j['id']}",
+                          on_click=cancel_job, args=(j["id"],))
+
+            queued = [j for j in jobs if j["status"] == "queued"]
+            if queued:
+                st.caption("Up next: " + " → ".join(j["label"] for j in queued))
+            if any(j["status"] in TERMINAL_STATUSES for j in jobs):
+                st.button("🧹 Clear finished jobs", on_click=clear_finished)
+            st.caption(f"State: {JOBS_FILE} · logs: {LOGS_DIR}")
+
+        runs_panel()
+
+    with tab_results:
+        st.subheader("Saved results")
+        df = scan_results()
+        if df.empty:
+            st.info("No results yet under benchmarks/results/.")
+        else:
+            f_models = st.multiselect("Filter models",
+                                      sorted(df["model"].unique().tolist()))
+            f_kinds = st.multiselect("Filter kind",
+                                     sorted(df["kind"].unique().tolist()),
+                                     default=sorted(df["kind"].unique().tolist()))
+            fdf = df
+            if f_models:
+                fdf = fdf[fdf["model"].isin(f_models)]
+            if f_kinds:
+                fdf = fdf[fdf["kind"].isin(f_kinds)]
+            show = fdf.drop(columns=["path"])
+            st.dataframe(show, width="stretch", hide_index=True,
+                         height=min(600, 40 + 35 * len(show)))
+            st.download_button("⬇️ Download CSV",
+                               fdf.to_csv(index=False).encode(),
+                               "eval_results.csv", "text/csv")
+            with st.expander("Raw result files"):
+                for p in sorted(set(fdf["path"])):
+                    st.code(p, language="text")
+
+
+if __name__ == "__main__":
+    main()
