@@ -1,0 +1,277 @@
+[
+    {
+        "pass@1": 0.7333333333333333,
+        "detail": {
+            "pass@1": {
+                "0": 1.0,
+                "1": 1.0,
+                "2": 0.0,
+                "3": 0.0,
+                "4": 0.0,
+                "5": 1.0,
+                "6": 1.0,
+                "7": 1.0,
+                "8": 1.0,
+                "9": 1.0,
+                "10": 0.0,
+                "11": 1.0,
+                "12": 1.0,
+                "13": 1.0,
+                "14": 1.0
+            }
+        }
+    },
+    {
+        "0": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "1": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "2": [
+            [
+                -2
+            ]
+        ],
+        "3": [
+            [
+                -4
+            ]
+        ],
+        "4": [
+            [
+                -4
+            ]
+        ],
+        "5": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "6": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "7": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "8": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "9": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "10": [
+            [
+                false
+            ]
+        ],
+        "11": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "12": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "13": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ],
+        "14": [
+            [
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true,
+                true
+            ]
+        ]
+    },
+    [
+        [
+            "{\"execution time\": 0.00906682014465332}"
+        ],
+        [
+            "{\"execution time\": 0.12201595306396484}"
+        ],
+        [
+            "{\"output\": \"2\\n2\\n3\\n1\\n4\\n3\\n4\\n0\\n\", \"inputs\": \"8\\n6 3\\nWBWWWB\\n7 3\\nWWBWBWW\\n5 4\\nBWBWB\\n5 5\\nBBBBB\\n8 2\\nBWBWBBBB\\n10 2\\nWBBWBBWBBW\\n4 1\\nBBBB\\n3 2\\nWWW\\n\", \"expected\": \"2\\n1\\n2\\n1\\n4\\n3\\n4\\n0\\n\", \"error_code\": -2, \"error_message\": \"Wrong answer at output_line_idx=1: 2 != 1\"}"
+        ],
+        [
+            "{\"error_code\": -4, \"error_message\": \"Error during testing: expected an indented block after function definition on line 38 (<string>, line 38)\"}"
+        ],
+        [
+            "{\"error_code\": -4, \"error_message\": \"Error during testing: expected an indented block after function definition on line 38 (<string>, line 38)\"}"
+        ],
+        [
+            "{\"execution time\": 0.013510942459106445}"
+        ],
+        [
+            "{\"execution time\": 0.1595001220703125}"
+        ],
+        [
+            "{\"execution time\": 0.11468052864074707}"
+        ],
+        [
+            "{\"execution time\": 0.19394135475158691}"
+        ],
+        [
+            "{\"execution time\": 3.7670135498046875e-05}"
+        ],
+        [
+            "{\"output\": \"22\", \"inputs\": \"[[[7, 2, 1], [6, 4, 2], [6, 5, 3], [3, 2, 1]]]\", \"expected\": \"15\", \"error_code\": -2, \"error_message\": \"Wrong Answer\"}"
+        ],
+        [
+            "{\"execution time\": 0.06079816818237305}"
+        ],
+        [
+            "{\"execution time\": 0.003760099411010742}"
+        ],
+        [
+            "{\"execution time\": 0.00025010108947753906}"
+        ],
+        [
+            "{\"execution time\": 1.0013580322265625e-05}"
+        ]
+    ]
+]

@@ -31,6 +31,7 @@ clone "https://github.com/FlorianBruniaux/claude-code-ultimate-guide.git" claude
 clone "https://github.com/cline/clinerules.git"                            cline-rules  "Community Cline rules & workflows"
 clone "https://github.com/QwenLM/Qwen4.git"                               Qwen4        "Qwen4 official model repo & tech report"
 clone "https://github.com/sudoingX/qwen4-35b-mtp.git"                     qwen4-35b-mtp "Qwen4-35B MTP speculative-decoding experiments (probe.py, sweeps)"
+clone "https://github.com/LiveCodeBench/LiveCodeBench.git"                LiveCodeBench "LiveCodeBench harness (code-generation eval; see scripts/eval_livecodebench.sh)"
 
 echo ""
 echo "[✓] Reference clones ready in ${TARGET} (see docs/RESOURCES.md)."

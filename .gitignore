@@ -18,3 +18,5 @@ __pycache__/
 # Editor / OS noise
 .vscode/
 .DS_Store
+# Local eval venvs (lm-eval, LiveCodeBench) — see docs/EVALUATION.md
+.venv-*/

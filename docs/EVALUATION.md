@@ -1,0 +1,227 @@
+<!-- docs/EVALUATION.md -->
+# LLM Evaluation — Benchmark Selection & Usage
+
+> **Scope:** *output-quality* evaluation of the served model (does it still
+> answer/reason/code correctly after engine changes, KV-cache quantization,
+> speculative decoding, rebuilds?). Complements the **speed** benchmarks in
+> [`performance/BENCHMARKS.md`](performance/BENCHMARKS.md) and the greedy
+> output-hash gate — this doc adds the missing *benchmark-level quality
+> signal*.
+>
+> **Harness:** [EleutherAI/lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness)
+> (the de-facto standard for LLM quality eval; used by the Open LLM
+> Leaderboard and most model releases). Clone lives in
+> `repos/lm-evaluation-harness/` (gitignored; see
+> `scripts/clone_reference_repos.sh`); the installed eval environment is
+> `.venv-eval/` with `lm-eval[api]` + `transformers` + `sentencepiece`.
+>
+> **Validated end-to-end 2026-12-20** against the live `:8080` llama-server
+> (Qwen4-35B-A3B UD-IQ4_XS, served as `coder-primary`): gsm8k 5-item smoke
+> returned `exact_match 0.8`, results JSON written. See "Gotchas" (§3) for
+> the two non-obvious requirements this run established.
+
+## 1. Selected benchmark suite
+> Chosen for: recognition (paper/leaderboard-grade), fit to this repo's goals
+> (code agent + reasoning specialist), and verified availability in the
+> installed harness (lm-eval 0.4.13 — the latest PyPI release, Aug 2026).
+harness (v0.4.14.dev0, 221 task dirs).
+
+| Tier | Task(s) | Measures | Why |
+|---|---|---|---|
+| **Core code** | `humaneval` | pass@1 (unit tests executed) | The canonical code-generation benchmark (Chen et al. 2021); every model release reports it. 164 problems. |
+| **Core code (hardened)** | `humaneval_plus` | pass@1 on evalplus's rewritten tests | Fixes HumanEval's flawed test oracle — catches solutions the original under-tests. Same 164 prompts, better measurement. |
+| **Core code (practical)** | `mbpp` | pass@1 | Intro-level practical Python (Chen et al. 2021), complements HumanEval's algorithmic flavor. 510 problems (`mbpp_plus` = rewritten tests). |
+| **Reasoning (math)** | `gsm8k` | exact_match, 5-shot CoT | Grade-school math word problems (Cobbe et al. 2021); the standard cheap reasoning proxy. `gsm8k_platinum` is the cleaner re-annotated variant. |
+| **Reasoning (grad-level)** | `gpqa_diamond_cot_n_shot` | accuracy, 5-shot CoT | Graduate-level QA (OpenAI GPQA, "Google-proof" questions); Diamond subset is the recognized hard split. |
+| **Knowledge** | `mmlu_flan_n_shot` (or per-subject) | accuracy, 5-shot | Broad knowledge sanity check; cheap and universally reported. |
+| **Instruction following** | `ifeval` | prompt-level strict accuracy | Measures whether the model obeys format/constraint instructions — directly relevant to agent use. |
+| | **Frontier math** | `aime25` | exact_match, 0-shot | AIME 2025 (30 problems) — the competition-math benchmark frontier labs report alongside HLE/GPQA. |
+| | **Frontier knowledge** | `mmlu_pro` | exact_match, 5-shot, 14 subjects | MMLU-Pro (12,032 items) — the harder successor to MMLU reported in most 2025–2026 model cards. |
+
+**Deliberately excluded (for now):**
+- `gpqa_diamond_*` — `Idavidrein/gpqa` is a **gated** HF dataset (verified
+  2026-12-22: `DatasetNotFoundError: gated dataset`). Needs `HF_TOKEN` + gate
+  acceptance at https://huggingface.co/datasets/Idavidrein/gpqa, then add it
+  back to `TIER_FRONTIER` in `scripts/eval_quality.sh`.
+- `tau2-bench`, `swe-bench`, `terminal-bench`, agentic/
+  tool-use evals — **not in lm-eval at all** (verified against the 0.4.13
+  task registry); they are separate harnesses. SWE-bench/τ²/Terminal-Bench
+  need Docker + agent scaffolds.
+- ~~`livecode_bench`~~ — **integrated 2026-12-22** via its own harness
+  (`repos/LiveCodeBench` + `.venv-lcb`); see §6 below. Not in lm-eval.
+- `bigcodebench` — not in lm-eval.
+- Full `bbh` — 27 subtasks; only add if the core suite looks stable and you
+  want broader reasoning coverage.
+
+**Suggested runs:**
+
+```bash
+# Smoke (fast, ~1 min; validates the whole pipeline):
+scripts/eval_quality.sh smoke
+
+# Core gate (code + reasoning, the numbers you A/B across engine changes):
+scripts/eval_quality.sh core
+
+# Frontier tier (AIME 2025 + MMLU-Pro + IFEval — the benchmarks frontier
+# labs report; ~12.6k items, expect many hours at concurrency 2):
+scripts/eval_quality.sh frontier
+
+# Full suite (adds knowledge + instruction following):
+scripts/eval_quality.sh full
+```
+
+**IFEval deps:** `ifeval` needs `langdetect`, `immutabledict`, `absl-py`
+(installed into `.venv-eval` via `uv pip install --python .venv-eval/bin/python`
+on 2026-12-22; the venv is uv-managed and has no `pip` binary).
+
+Results land in `benchmarks/results/eval/<model-tag>/<timestamp>/` (JSON +
+stdout log), mirroring how speed results are kept under `benchmarks/results/`.
+
+## 2. How to run (raw harness, without the wrapper)
+
+The llama-server on `:8080` exposes an OpenAI-compatible `/v1/completions`
+endpoint. The harness model type is `local-completions`:
+
+```bash
+.venv-eval/bin/lm_eval \
+  --model local-completions \
+  --model_args model=coder-primary,base_url=http://127.0.0.1:8080/v1/completions,tokenizer=/home/masud/hdd/local-llm/downloads/tokenizers/Qwen4-35B-A3B/tokenizer-compat,num_concurrency=2,timeout=900 \
+  --tasks gsm8k --limit 5 \
+  --output_path /tmp/eval-smoke
+```
+
+Key `model_args`:
+
+| Arg | Value / meaning |
+|---|---|
+| `model` | The alias the server reports (`coder-primary`; aliases `qwen4`, `qwen4-35b-a3b` also work). Any string — the server ignores it. |
+| `base_url` | Must be the **completions** endpoint (`/v1/completions`), not chat. |
+| `tokenizer` | **Local path** to the HF tokenizer files (see §3 gotcha #2). Required. |
+| `num_concurrency` | Parallel requests. Keep 2–4; the server serializes anyway and high concurrency skews per-request timings (doesn't affect correctness — tasks are greedy, `do_sample: false`). |
+| `timeout` | 900 s is safe for long CoT generations on a cold 35B model. |
+
+Useful flags: `--limit N` (smoke only — the harness warns not to report
+metrics from limited runs), `--num_fewshot` override, `--output_path DIR`
+(writes `<model>/results_<stamp>.json` + `stdout`),
+`--confirm_run_unsafe_code` (required for `humaneval*` — the task yaml sets
+`unsafe_code: true`; the wrapper passes it).
+
+## 3. Gotchas established by the validated run (2026-12-20)
+
+1. **`tokenizer_backend=remote` does NOT work with llama-server.** The
+   harness's `RemoteTokenizer` calls vLLM-style endpoints
+   (`GET /tokenizer_info`, `/tokenize`) which llama-server doesn't implement
+   (404). Use the HuggingFace backend with an explicit local `tokenizer=`
+   path instead.
+2. **The Qwen4 tokenizer cannot be loaded from the HF repo id.**
+   `Qwen/Qwen4-35B-A3B` ships a custom `tokenization_qwen4.py` that needs
+   `trust_remote_code=True` **and** `xgrammar`; plain `from_pretrained` fails
+   even with `sentencepiece` installed. Fix: download the official
+   `tokenizer-compat/` folder (standard BPE `tokenizer.json` + `vocab.json` +
+   `merges.txt`, vocab 248044) once:
+   ```bash
+   hf download Qwen/Qwen4-35B-A3B --include 'tokenizer-compat/*' \
+     --local-dir ~/hdd/local-llm/downloads/tokenizers/Qwen4-35B-A3B
+   ```
+   Then pass `tokenizer=<that>/tokenizer-compat` as above. The wrapper script
+   does this automatically if the directory is missing.
+3. **`transformers` is a hard dependency** of the api model path in the
+   installed harness version (imported eagerly for the HF tokenizer
+   backend). Already installed in `.venv-eval` alongside `sentencepiece`.
+4. **Chat vs completions:** these tasks use `generate_until` with raw
+   prompts (e.g. gsm8k's `Question: …\nAnswer:`), sent to `/v1/completions`.
+   Do **not** point `base_url` at `/v1/chat/completions` — the harness would
+   double-apply a chat template. (For chat-template evals you'd use
+   `local-chat-completions`, but the selected tasks are all completion-style.)
+5. **Server must be running** (`scripts/start_server.sh`), and quality runs
+   are slow: measured ~6.5 s/item at concurrency 2 on the live server, and
+   code tasks generate long outputs (1024-token HumanEval, multi-sample
+   humaneval_plus), so the `core` tier takes **hours** per model (first
+   task alone: 2147 items ≈ 4 h), `full` longer. Run these in the background
+   (`nohup … &`) and poll the log; use `--limit N` for quick checks.
+
+## 4. Using results as a quality gate
+
+- **A/B protocol:** for any engine change (KV quant, MTP speculation,
+  llama.cpp rebuild), run `scripts/eval_quality.sh core` with the same
+  server config as the speed benchmark, then diff the JSONs
+  (`results_*.json` → `groups.<task>.filters.<filter>.exact_match,strict-match`
+  / `pass_1`). Greedy decoding means zero run-to-run noise for the *same*
+  build; a real score change indicates generation actually changed (e.g. KV
+  quantization) — inspect whether it's harmful.
+- **Combine with the existing gates:** greedy-hash equality catches *any*
+  output drift; the benchmark suite tells you whether drift is *harmful*.
+  Hash differs → run the suite; score holds → acceptable drift.
+- **Reference numbers:** published Qwen4-35B-A3B-class figures exist on the
+  model card; treat ours as internal-consistency baselines, not leaderboard
+  submissions (quantization + harness settings differ).
+- **Comparing models:** the wrapper tags result dirs by model alias, so
+  `benchmarks/results/eval/qwen4-35b-a3b-…/` vs `…deepseek-r1…/` can be
+  compared side by side.
+
+## 5. Environment details
+
+- Venv: `.venv-eval/` (Python 3.11) — `lm-eval[api]` (harness 0.4.14.dev0,
+  installed from the `repos/lm-evaluation-harness` clone via
+  `uv pip install -e`), `transformers` 5.27.1, `sentencepiece` 0.2.3.
+  Recreate with:
+  ```bash
+  uv venv .venv-eval --python 3.11
+  VIRTUAL_ENV=.venv-eval uv pip install -e 'repos/lm-evaluation-harness[api]' \
+    transformers sentencepiece
+  ```
+- Datasets are fetched from HF Hub on first run (gsm8k already cached;
+  set `HF_TOKEN` if you hit rate limits).
+- `repos/lm-evaluation-harness/` is gitignored (upstream clone, see
+  `scripts/clone_reference_repos.sh`); `.venv-eval/` is local-only.
+## 6. LiveCodeBench (separate harness, not lm-eval)
+
+LiveCodeBench (Jain et al., 2024 — contamination-controlled competitive
+programming problems) is not part of lm-eval, so it runs through its own
+upstream harness:
+
+- Clone: `repos/LiveCodeBench/` (added to `scripts/clone_reference_repos.sh`,
+  gitignored upstream repo).
+- Venv: `.venv-lcb/` (Python 3.11) — `datasets==3.5.0`, `openai`, `pebble`,
+  `anthropic<0.26`, `torch` (CPU), and `livecodebench` installed editable with
+  `--no-deps` from the clone. Recreate with:
+  ```bash
+  python3.11 -m venv .venv-lcb
+  .venv-lcb/bin/pip install datasets==3.5.0 openai pebble 'anthropic<0.26' torch --index-url https://download.pytorch.org/whl/cpu
+  .venv-lcb/bin/pip install -e repos/LiveCodeBench --no-deps
+  ```
+- Wrapper: `scripts/eval_livecodebench.sh` — talks to the live llama-server
+  (`:8080`, alias `coder-primary`) through the OpenAI SDK
+  (`OPENAI_BASE_URL=http://127.0.0.1:8080/v1`, `OPENAI_KEY=EMPTY`), generates
+  solutions, then executes them against public+private tests with LCB's
+  resource-limited executor. Result JSONs are copied to
+  `benchmarks/results/livecodebench/<model-tag>/<timestamp>_<mode>_<release>/`.
+
+```bash
+scripts/eval_livecodebench.sh smoke                    # 15 problems (pipeline check, ~2 min)
+scripts/eval_livecodebench.sh full                     # whole release (release_latest = v1..v6)
+scripts/eval_livecodebench.sh full --release_version release_v1   # extra args pass through
+```
+
+**Key facts / limitations (validated 2026-12-22):**
+
+- **n=1 only.** The server runs `-np 1` and rejects `n>1` per request, so each
+  problem gets a single sample → this is **pass@1 from one sample**, not the
+  LCB leaderboard protocol (which uses n up to 10+ for unbiased pass@k
+  estimates). Treat numbers as a rough internal signal, not leaderboard-grade.
+- `scripts/lcb_local_entry.py` registers the local model in LCB's
+  `LanguageModelStore` (upstream only knows cloud models) with `OpenAIChat`
+  style → `OpenAIRunner`.
+- The runner must execute with CWD = `repos/LiveCodeBench/` (few-shot prompt
+  JSONs are loaded via repo-relative paths) — the wrapper handles this.
+- Dataset: HF `livecodebench/code_generation_lite` (ungated). First run
+  downloads ~4.5 GB for `release_latest` (all releases v1..v6), then cached.
+  `--release_version release_v1` is a smaller (1.25 GB) subset for quick checks.
+- Generation settings: `--temperature 0.2` (LCB paper default),
+  `--max_tokens 2000` (LCB default), `--openai_timeout 600`,
+  `--multiprocess 4` HTTP clients (server serializes anyway).
+- Test execution: `--timeout 6` s per test, `--num_process_evaluate 8`.
+  Generated code is **untrusted** — executed in subprocesses with resource
+  limits, but keep the host otherwise idle if you care about isolation.
+- Smoke run (release_v1, 15 problems) scored **0.733** (11/15) on
+  2026-12-22 — pipeline verified end to end.
