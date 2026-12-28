@@ -29,6 +29,11 @@ import sys
 
 SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 
+# Vision projector files (llama.cpp multimodal, e.g. mmproj-F16.gguf for
+# Qwen4-35B-A3B). They are not standalone models — discovery skips them;
+# start_server.sh attaches them to the matching base model via --mmproj.
+MMPROJ_RE = re.compile(r"^mmproj[-_].*\.gguf$", re.IGNORECASE)
+
 # Quantization token in the filename, e.g. Q4_K_M, UD-IQ4_XS, Q8_0, BF16.
 # Filename wins over general.file_type because newer llama.cpp builds and
 # Unsloth UD quants use enum values that are not stably named across versions.
@@ -226,6 +231,8 @@ def scan_dir(root, depth=3):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for fn in sorted(filenames):
             if not fn.lower().endswith(".gguf"):
+                continue
+            if MMPROJ_RE.match(fn):
                 continue
             full = os.path.join(dirpath, fn)
             m = SHARD_RE.search(fn)

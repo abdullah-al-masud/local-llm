@@ -70,6 +70,14 @@ scripts/eval_quality.sh frontier
 scripts/eval_quality.sh full
 ```
 
+> **Cache-protection guard:** `eval_quality.sh` and `eval_livecodebench.sh`
+> refuse to run against the live `:8080` server until you acknowledge that the
+> eval traffic will evict its warm `--cache-prompt` slot (the agent's
+> long-prefix cache). Interactive shells prompt; non-interactive runs abort
+> unless you set `EVAL_ACK_CACHE_EVICTION=1` / `LCB_ACK_CACHE_EVICTION=1`.
+> The guard protects the *server's* cache — quality scores themselves are
+> unaffected by acknowledging it.
+
 **IFEval deps:** `ifeval` needs `langdetect`, `immutabledict`, `absl-py`
 (installed into `.venv-eval` via `uv pip install --python .venv-eval/bin/python`
 on 2026-12-22; the venv is uv-managed and has no `pip` binary).

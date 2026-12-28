@@ -92,6 +92,22 @@ if ! curl -s -m 5 "http://127.0.0.1:${PORT}/v1/models" | grep -q '"models"'; the
   exit 1
 fi
 
+# Cache-protection guard: LCB traffic evicts the live server's single
+# --cache-prompt slot (the agent's long-prefix cache). Require explicit ack.
+if [ "${PORT}" = "8080" ] && [ "${LCB_ACK_CACHE_EVICTION:-0}" != "1" ]; then
+  echo "[!] Target :${PORT} is the live server; this run will evict its prompt cache." >&2
+  if [ -t 0 ]; then
+    read -rp "    Continue and evict the cache? [y/N] " _ack
+    case "${_ack}" in
+      [yY]*) ;;
+      *) echo "    Aborted. Set LCB_ACK_CACHE_EVICTION=1 to skip this prompt." >&2; exit 1 ;;
+    esac
+  else
+    echo "    Aborted (non-interactive). Set LCB_ACK_CACHE_EVICTION=1 to proceed." >&2
+    exit 1
+  fi
+fi
+
 # --- Run ----------------------------------------------------------------------
 # OPENAI_KEY: any non-empty string (llama-server ignores auth; the OpenAI SDK
 # refuses to initialize without a key). OPENAI_BASE_URL points the SDK at the

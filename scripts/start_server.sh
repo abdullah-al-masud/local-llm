@@ -10,6 +10,7 @@
 # Split GGUF shards are grouped automatically. Interactive model + VRAM
 # (GPU-layer) selection; the model menu defaults to the largest file on disk
 # (best quantization of the discovered roster).
+# The VRAM prompt defaults to 24 GB (full card); LLM_VRAM overrides.
 #
 # Qwen4-35B-A3B-family models (filename heuristic: contains "qwen4"/"35b-a3b";
 # they ship MTP draft weights) also offer speed modes, merged from the retired
@@ -30,8 +31,17 @@
 #                                  the same model, the largest file wins.
 #   LLM_VRAM=22                     target VRAM GB (skip prompt)
 #   LLM_KV=baseline|maxspeed|ngram  Qwen4 speed mode (default maxspeed)
-#   LLM_CTX=131072                  override context window
+#   LLM_CTX=320k|512k|524288       context window: raw token count or shorthand
+#                                  (any Nk/Nm, e.g. 100k, 320k, 1m). Skips the
+#                                  interactive prompt (default when unset: 256k).
 #   LLM_MTP_DRAFTS=2                MTP draft count
+#   LLM_MTP_UBATCH=512              prefill micro-batch size (maxspeed default)
+#   LLM_VISION=0                    disable vision (ON by default: attaches a
+#                                  multimodal projector (mmproj-*.gguf) found
+#                                  next to the model or in MODEL_DIR, so image
+#                                  inputs work — Qwen4-35B-A3B is natively
+#                                  multimodal; ~0.9 GB extra VRAM for F16)
+#   LLM_MMPROJ=/path/to/mmproj.gguf explicit projector path (overrides search)
 #   LLM_DRY_RUN=1                   resolve selection + print config, don't launch
 # ==============================================================================
 set -euo pipefail
@@ -162,6 +172,45 @@ case "${lf_model}" in
     *qwen4*|*35b-a3b*) IS_QWEN4=1 ;;
 esac
 
+# ---- Vision (multimodal) projector — ON by default; opt out via LLM_VISION=0 ----
+# Qwen4-35B-A3B is natively multimodal (image-text-to-text); vision needs the
+# companion projector file (mmproj-F16.gguf, ~858 MB) passed as --mmproj.
+# Search order: explicit $LLM_MMPROJ -> same dir as the model -> MODEL_DIR root;
+# prefers mmproj-F16.gguf, then mmproj-BF16.gguf, then any mmproj-*.gguf.
+MMPROJ=""
+MM_ARGS=()
+if [ -n "${LLM_MMPROJ:-}" ]; then
+    if [ -f "${LLM_MMPROJ}" ]; then
+        MMPROJ="${LLM_MMPROJ}"
+    else
+        echo "[!] LLM_MMPROJ not found: ${LLM_MMPROJ} — continuing text-only."
+    fi
+fi
+if [ -z "${MMPROJ}" ] && [ "${LLM_VISION:-1}" = "1" ]; then
+    _model_dir="$(dirname "${ACTIVE_MODEL}")"
+    for _pref in mmproj-F16.gguf mmproj-BF16.gguf; do
+        for _d in "${_model_dir}" "${MODEL_DIR}"; do
+            if [ -f "${_d}/${_pref}" ]; then MMPROJ="${_d}/${_pref}"; break 2; fi
+        done
+    done
+    if [ -z "${MMPROJ}" ]; then
+        for _d in "${_model_dir}" "${MODEL_DIR}"; do
+            for _f in "${_d}"/mmproj-*.gguf; do
+                if [ -f "${_f}" ]; then MMPROJ="${_f}"; break 2; fi
+            done
+        done
+    fi
+    if [ -z "${MMPROJ}" ]; then
+        echo "[!] Vision enabled but no mmproj-*.gguf found next to the model or in"
+        echo "[!]   ${MODEL_DIR}. Continuing text-only. Download one with:"
+        echo "[!]   hf download unsloth/Qwen4-35B-A3B-GGUF mmproj-F16.gguf --local-dir ${MODEL_DIR}"
+    fi
+fi
+if [ -n "${MMPROJ}" ]; then
+    MM_ARGS=(--mmproj "${MMPROJ}")
+    echo "[*] Vision enabled: projector ${MMPROJ} (~0.9 GB extra VRAM; image inputs now supported)."
+fi
+
 # Reference-roster context tuning (machine defaults, not model hard limits):
 #   Qwen4 family    -> 256k default (capability is 1M; 256k keeps KV sane)
 #   everything else -> 32k default for safe full-offload KV sizing.
@@ -173,6 +222,46 @@ else
 fi
 if [ -n "${MODEL_CTX}" ] && [ "${MODEL_CTX}" -lt "${MAX_CTX}" ]; then
     MAX_CTX="${MODEL_CTX}"
+fi
+# ---- Context window selection: free-form Nk/Nm or raw tokens (default 256k) ----
+# LLM_CTX accepts a raw token count or a shorthand (e.g. 320k, 1m). When unset
+# and interactive, prompt for the exact value; non-tty / dry-run falls back to
+# 256k for Qwen4. The warning below still applies when it exceeds MODEL_CTX.
+if [[ "${LLM_CTX:-}" =~ ^([0-9]+)[kK]$ ]]; then
+    LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 ))
+elif [[ "${LLM_CTX:-}" =~ ^([0-9]+)[mM]$ ]]; then
+    LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 * 1024 ))
+fi
+if [ -z "${LLM_CTX:-}" ] && [ "${IS_QWEN4}" = "1" ]; then
+    if [ -t 0 ] && [ "${DRY}" != "1" ]; then
+        echo ""
+        echo "Context window size - enter any multiple of k (e.g. 100k, 200k, 320k),"
+        echo "a multiple of m (e.g. 1m), or a raw token count."
+        echo "KV cache VRAM grows ~linearly with ctx: 256k measured ~23.7 GB total"
+        echo "with MTP+vision (fits a 24 GB card); beyond that use partial offload."
+        while :; do
+            read -rp "Context window [default: 256k]: " ctx_input
+            ctx_input="${ctx_input//[[:space:]]/}"
+            if [ -z "${ctx_input}" ]; then
+                LLM_CTX=262144
+                break
+            elif [[ "${ctx_input}" =~ ^([0-9]+)[kK]$ ]]; then
+                LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 ))
+                break
+            elif [[ "${ctx_input}" =~ ^([0-9]+)[mM]$ ]]; then
+                LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 * 1024 ))
+                break
+            elif [[ "${ctx_input}" =~ ^[0-9]+$ ]]; then
+                LLM_CTX="${ctx_input}"
+                break
+            else
+                echo "  Invalid '${ctx_input}'. Use e.g. 100k, 320k, 1m, or a raw token count."
+            fi
+        done
+    else
+        LLM_CTX=262144
+    fi
+    echo "[*] Context window: ${LLM_CTX} tokens."
 fi
 # LLM_CTX passes through even when it exceeds the model's detected cap:
 # upstream llama.cpp only warns "possible training context overflow" and
@@ -227,13 +316,13 @@ if [ "${IS_QWEN4}" = "1" ]; then
             KV="q4_0"
             SPEC_ARGS+=(--spec-type draft-mtp)
             SPEC_ARGS+=(--spec-draft-n-max "${LLM_MTP_DRAFTS:-2}")
-            SPEC_ARGS+=(--ubatch-size "${LLM_MTP_UBATCH:-256}")
+            SPEC_ARGS+=(--ubatch-size "${LLM_MTP_UBATCH:-512}")
             SPEC_ARGS+=(--batch-size "${LLM_MTP_BATCH:-1024}")
             SPEC_ARGS+=(--spec-draft-n-ubatch "${LLM_MTP_DRAFT_UBATCH:-64}")
             SPEC_ARGS+=(--spec-draft-sampling greedy)
             BS_ARGS=(-bs)
             LOG="${LOG_DIR}/llama-server-mtp.log"
-            echo "[*] Qwen4 mode: MAX-SPEED (MTP n-max=${LLM_MTP_DRAFTS:-2}, q4_0 KV, -bs)."
+            echo "[*] Qwen4 mode: MAX-SPEED (MTP n-max=${LLM_MTP_DRAFTS:-2}, ubatch=${LLM_MTP_UBATCH:-512}, q4_0 KV, -bs)."
             echo "[*]   WARNING: MTP draft ctx OOMs at ~130k depth on b13185 (F-002)."
             echo "[*]   baseline instead: re-run, pick mode 1, or set LLM_KV=baseline."
             ;;
@@ -247,15 +336,22 @@ echo ""
 echo "-----------------------------------------------------------------"
 echo "GPU Memory Status: ${FREE_VRAM_GB} GB currently free on RTX 3090 Ti"
 echo "-----------------------------------------------------------------"
+# Default target = 24 GB (full card); override via LLM_VRAM or the prompt.
+DEFAULT_VRAM_GB=24
 echo "How much GPU VRAM (in GB) would you like to allocate to this LLM?"
 echo "  - Enter '0' for CPU-only (0 GB VRAM, 100% in System RAM)"
-echo "  - Enter a number between 4 and 23 (e.g. 8, 10, 12, 16, 22)"
-echo "  - Press Enter to use current free memory safe default (${FREE_VRAM_GB} GB)"
+echo "  - Enter a number between 4 and 24 (e.g. 8, 10, 12, 16, 22, 24)"
+echo "  - Press Enter to use the default (${DEFAULT_VRAM_GB} GB, full offload)"
+if [ "${FREE_VRAM_GB}" -lt "${DEFAULT_VRAM_GB}" ]; then
+    echo "[!] Only ${FREE_VRAM_GB} GB currently free — accepting the ${DEFAULT_VRAM_GB} GB"
+    echo "[!]   default may OOM while other processes hold VRAM. The launcher waits"
+    echo "[!]   for VRAM to free before starting, or type a smaller number."
+fi
 if [ -z "${LLM_VRAM:-}" ] && [ "${DRY}" != "1" ]; then
-    read -rp "Target VRAM (GB) [default: ${FREE_VRAM_GB}]: " TARGET_VRAM_GB
-    TARGET_VRAM_GB="${TARGET_VRAM_GB:-$FREE_VRAM_GB}"
+    read -rp "Target VRAM (GB) [default: ${DEFAULT_VRAM_GB}]: " TARGET_VRAM_GB
+    TARGET_VRAM_GB="${TARGET_VRAM_GB:-$DEFAULT_VRAM_GB}"
 else
-    TARGET_VRAM_GB="${LLM_VRAM:-$FREE_VRAM_GB}"
+    TARGET_VRAM_GB="${LLM_VRAM:-$DEFAULT_VRAM_GB}"
     echo "[*] Target VRAM: ${TARGET_VRAM_GB} GB"
 fi
 
@@ -285,6 +381,17 @@ fi
 # Optional context override, e.g.: LLM_CTX=131072 ./scripts/start_server.sh
 CONTEXT_SIZE="${LLM_CTX:-${CONTEXT_SIZE}}"
 
+# ---- Large-context note (INFORMATIONAL ONLY — never blocks the load) ----
+# The old guard estimated KV VRAM and refused to launch; estimates don't
+# reflect the real allocation behavior, so the actual load attempt is always
+# allowed to run. If the KV cache doesn't fit, llama.cpp fails at load and
+# the genuine error is printed on the cmd (see the post-launch diagnostics).
+if [ "${CONTEXT_SIZE}" -gt 262144 ] && [ "${GPU_LAYERS}" -ge "${TOTAL_LAYERS}" ]; then
+    echo "[i] Note: ctx ${CONTEXT_SIZE} exceeds the measured full-offload fit on this card"
+    echo "[i]   (~23.7 GB used at 256k). Proceeding anyway — if the KV cache doesn't fit,"
+    echo "[i]   llama.cpp will fail at load and the real error will be shown below."
+fi
+
 echo "================================================================="
 echo "[*] Launching llama-server:"
 echo "    - Model:          ${ACTIVE_MODEL}"
@@ -295,6 +402,7 @@ echo "    - FlashAttention: Enabled"
 echo "    - Prompt Caching: Enabled"
 if [ "${#SPEC_ARGS[@]}" -gt 0 ]; then echo "    - Speculation:    ${SPEC_ARGS[*]}"; fi
 if [ "${#BS_ARGS[@]}" -gt 0 ]; then echo "    - GPU sampling:   -bs"; fi
+if [ -n "${MMPROJ}" ]; then echo "    - Vision:         ${MMPROJ}"; fi
 echo "    - Log:            ${LOG}"
 echo "================================================================="
 
@@ -320,61 +428,15 @@ while [ "${_elapsed}" -lt "${VRAM_WAIT_S}" ]; do
     sleep 2
     _elapsed=$((_elapsed + 2))
 done
+if [ "${USED:-0}" -ge "${VRAM_FREE_MIB}" ]; then
+    echo "[!] Warning: VRAM still occupied after ${VRAM_WAIT_S}s wait (used: ${USED} MiB)."
+    echo "[!]   Launching anyway; llama.cpp may fail or stall if VRAM is not free."
+fi
 
-# ---- Live metrics monitor (restored) ----
-# Polls llama-server's /metrics endpoint and renders one in-place updating line:
-#   decode tok/s | prompt tok/s | spec-accept % | ctx peak | VRAM | busy slots
-# Rates are deltas between polls, so they reflect current activity, not lifetime.
-monitor_metrics() {
-    local interval="$1"
-    local prev_pred=0 prev_pred_s=0 prev_prompt=0 prev_prompt_s=0
-    local prev_draft=0 prev_acc=0
-    local pred pred_s prompt prompt_s draft acc ctx busy used total dec pr accr m
-    while kill -0 "${PID}" 2>/dev/null; do
-        m=$(curl -sf --max-time 2 "http://127.0.0.1:${PORT}/metrics" 2>/dev/null || true)
-        if [ -n "${m}" ]; then
-            read -r pred pred_s prompt prompt_s draft acc ctx busy <<<"$(
-                printf '%s\n' "${m}" | awk '
-                    /^llamacpp:tokens_predicted_total /              {pred=$2}
-                    /^llamacpp:tokens_predicted_seconds_total /      {pred_s=$2}
-                    /^llamacpp:prompt_tokens_total /                 {prompt=$2}
-                    /^llamacpp:prompt_seconds_total /                {prompt_s=$2}
-                    /^llamacpp:spec_decode_num_draft_tokens_total /  {draft=$2}
-                    /^llamacpp:spec_decode_num_accepted_tokens_total /{acc=$2}
-                    /^llamacpp:n_tokens_max /                        {ctx=$2}
-                    /^llamacpp:requests_processing /                 {busy=$2}
-                    END {printf "%d %d %d %d %d %d %d %d", pred, pred_s, prompt, prompt_s, draft, acc, ctx, busy}'
-            )"
-            read -r dec pr accr <<<"$(awk -v pred="${pred}" -v prev_pred="${prev_pred}" \
-                -v pred_s="${pred_s}" -v prev_pred_s="${prev_pred_s}" \
-                -v prompt="${prompt}" -v prev_prompt="${prev_prompt}" \
-                -v prompt_s="${prompt_s}" -v prev_prompt_s="${prev_prompt_s}" \
-                -v draft="${draft}" -v prev_draft="${prev_draft}" \
-                -v acc="${acc}" -v prev_acc="${prev_acc}" 'BEGIN {
-                ds  = pred_s - prev_pred_s
-                dps = prompt_s - prev_prompt_s
-                dd  = draft - prev_draft
-                printf "%s %s %s",
-                    (ds  > 0 ? sprintf("%.1f", (pred  - prev_pred)  / ds)  : "idle"),
-                    (dps > 0 ? sprintf("%.0f", (prompt - prev_prompt) / dps) : "-"),
-                    (dd  > 0 ? sprintf("%.0f%%", 100 * (acc - prev_acc) / dd) : "-")
-            }')"
-            used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ' || true)
-            total=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ' || true)
-            printf '\r\033[K[live] decode %s tok/s | prompt %s tok/s | spec accept %s | ctx peak %s | VRAM %s/%s MiB | busy %s   ' \
-                "${dec}" "${pr}" "${accr}" "${ctx:-?}" "${used:-?}" "${total:-?}" "${busy:-?}"
-        else
-            printf '\r\033[K[live] (metrics not reachable yet)   '
-        fi
-        prev_pred="${pred:-0}"; prev_pred_s="${pred_s:-0}"
-        prev_prompt="${prompt:-0}"; prev_prompt_s="${prompt_s:-0}"
-        prev_draft="${draft:-0}"; prev_acc="${acc:-0}"
-        sleep "${interval}"
-    done
-    printf '\n'
-}
-
-# ---- Launch: background + log + health check + wait (Ctrl+C reaches the server) ----
+# ---- Launch: FOREGROUND — server logs stream to the cmd and Ctrl+C stops it.
+# Output is also saved to ${LOG} via tee. The old background+monitor mode was
+# removed: the metrics poller fought the server's own stdout for the terminal,
+# and llama-server already logs per-request throughput itself.
 llama-server \
     --model "${ACTIVE_MODEL}" \
     --alias "${MODEL_ALIAS},coder-primary" \
@@ -390,40 +452,28 @@ llama-server \
     --cache-prompt \
     --metrics \
     ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} \
-    > "${LOG}" 2>&1 &
+    ${MM_ARGS[@]+"${MM_ARGS[@]}"} \
+    2>&1 | tee "${LOG}"
+RC=${PIPESTATUS[0]}
 
-PID=$!
-echo "[*] llama-server started (PID ${PID}), log: ${LOG}"
-echo "[*] Waiting for model load..."
-
-for _ in $(seq 1 60); do
-    # -f: fail on HTTP >= 400 so a still-loading (503) or dying server is not
-    # reported as ready (fixes the false "Server ready" from start_qwen4.sh).
-    if curl -sf --max-time 2 "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; then
-        N_CTX=$(curl -s "http://127.0.0.1:${PORT}/props" \
-            | python3 -c "import json,sys; print(json.load(sys.stdin)['default_generation_settings']['n_ctx'])" 2>/dev/null || echo '?')
-        echo "[+] Server ready. n_ctx = ${N_CTX}"
-        break
+if [ "${RC}" -eq 130 ] || [ "${RC}" -eq 143 ]; then
+    echo "[*] llama-server stopped (Ctrl+C / SIGTERM). Log: ${LOG}"
+elif [ "${RC}" -ne 0 ]; then
+    # Surface the actual failure reason: VRAM/OOM-related lines first, so a
+    # KV-cache overflow (e.g. an oversized ctx on a 24 GB card) is obvious on
+    # the cmd instead of a bare exit code.
+    echo "[!] llama-server exited with code ${RC}." >&2
+    oom_lines=$(grep -inE 'out of memory|OOM|cuda.*(malloc|alloc).*fail|failed to (allocate|fit|alloc)|GGML_ASSERT|CUDA error|abort' "${LOG}" 2>/dev/null | tail -n 10)
+    if [ -n "${oom_lines}" ]; then
+        echo "[!] Failure reason (matched in ${LOG}):" >&2
+        echo "${oom_lines}" >&2
+        if [ "${CONTEXT_SIZE}" -gt 262144 ]; then
+            echo "[!] This looks like a VRAM overflow at ctx ${CONTEXT_SIZE}." >&2
+            echo "[!] Fix options: lower the context window (e.g. LLM_CTX=256k)," >&2
+            echo "[!]   partial offload (LLM_VRAM=16..20), or free VRAM from other processes." >&2
+        fi
     fi
-    sleep 2
-done
-
-echo "[*] Server running in foreground. Press Ctrl+C to stop."
-echo "[*] Live log (from another terminal):  tail -f ${LOG}"
-
-# ---- Live metrics monitor: one updating line while the server runs ----
-MONITOR_INTERVAL="${LLM_MONITOR_INTERVAL:-2}"
-MON_PID=""
-if [ "${LLM_MONITOR:-1}" != "0" ] && [ "${MONITOR_INTERVAL}" != "0" ]; then
-    monitor_metrics "${MONITOR_INTERVAL}" &
-    MON_PID=$!
-    # shellcheck disable=SC2064
-    trap "[ -n \"\${MON_PID}\" ] && kill \"\${MON_PID}\" 2>/dev/null || true" EXIT
-fi
-
-RC=0
-wait "${PID}" || RC=$?
-if [ "${RC}" -ne 0 ]; then
-    echo "[!] llama-server exited with code ${RC} — check log: tail -50 ${LOG}"
+    echo "[!] Last 30 log lines:" >&2
+    tail -n 30 "${LOG}" >&2 || true
 fi
 exit "${RC}"

@@ -89,9 +89,19 @@ python3 scripts/bench_llm.py --compare A.json B.json # diff two runs (decode t/s
 python3 <qwen4-35b-mtp>/probe.py --runs 3          # MTP acceptance (clone: scripts/clone_reference_repos.sh)
 
 # --- batch benchmark + README sync ---
+./scripts/benchmark.sh <tag> [--long]               # single A/B run (health-check + cache-protection guard)
+./scripts/benchmark.sh report                       # pivot saved runs; `compare A.json B.json` diffs two
 ./scripts/benchmark_all.sh --all                     # bench every discovered model (own server each; refuses while one runs)
 python3 scripts/bench_summary.py --presentation      # combined comparison CSV (source for the README run table)
 python3 scripts/update_readme_benchmarks.py          # sync the README benchmark table from that CSV
+
+# --- quality evaluation (lm-eval + LiveCodeBench; see docs/EVALUATION.md) ---
+./scripts/eval_quality.sh smoke --limit 5            # ~1 min gsm8k sanity check
+./scripts/eval_quality.sh core                       # humaneval+ mbpp gsm8k (hours; run in background)
+./scripts/eval_quality.sh frontier                   # aime25 mmlu_pro ifeval (many hours)
+./scripts/eval_quality.sh full                       # + mmlu ifeval (longer still)
+./scripts/eval_livecodebench.sh smoke|full           # LiveCodeBench (own harness; .venv-lcb)
+./scripts/eval_dashboard.sh                          # Streamlit UI for queueing/tracking evals (:8501)
 
 # --- manage the live server ---
 pgrep -af llama-server                  # is it running? with what flags?

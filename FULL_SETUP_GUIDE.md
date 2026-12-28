@@ -31,6 +31,7 @@
 - **35B total / ~3B active parameters per token** (Mixture-of-Experts) — flagship-level coding quality at dense-model speed.
 - **Hybrid linear attention:** 30 of 40 layers are recurrent linear-attention layers with O(1) memory; only 10 are full GQA self-attention. With q8_0 KV cache, a **64k-token context consumes only ~640 MB of VRAM**, making a 256k context window practical on 24 GB.
 - **Quantization:** `UD-IQ4_XS` (Unsloth dynamic 4-bit importance-matrix, 2 shards, ~30 GB on disk) fits fully on the GPU with `-ngl 99`.
+- **Natively multimodal:** the model is image-text-to-text (HF `pipeline_tag`), so with the companion `mmproj-F16.gguf` projector (~858 MB, `--mmproj`) the server accepts image inputs — no separate vision model needed. Text-only remains the default; opt in with `LLM_VISION=1`.
 
 ### Why llama.cpp (not vLLM/Ollama)?
 `llama-server` gives the finest VRAM control, native KV-cache quantization (`-ctk/-ctv`), and — critically for agent loops — **prefix prompt caching** (`--cache-prompt`). In an agent loop every turn resends the system prompt, rules, and repo map; with prompt caching the KV of that static prefix is reused, so time-to-first-token drops from minutes to sub-second on follow-up turns (measured ~95% cache hit on a 128k-token task).
@@ -168,10 +169,17 @@ Interactive menu (`./scripts/download_models.sh`) offers:
 | 5 | **Qwen4-35B-A3B UD-IQ4_XS** | **~29.8 GB** | **Flagship (recommended)** |
 | 6 | Qwen4-35B-A3B UD-IQ3_S | ~27.8 GB | Fallback 3-bit |
 
+Options 1, 5 and 6 also fetch `mmproj-F16.gguf` (~0.9 GB, repo root) — the
+vision projector for Qwen4's multimodal (image) input. It is quant-agnostic:
+one copy serves every Qwen4 quant on the machine.
+
 Manual equivalent for the flagship:
 ```bash
 hf download unsloth/Qwen4-35B-A3B-GGUF \
   --include "UD-IQ4_XS/*" \
+  --local-dir "$LOCAL_LLM_MODEL_DIR"
+# optional: vision projector (image inputs; enable with LLM_VISION=1)
+hf download unsloth/Qwen4-35B-A3B-GGUF mmproj-F16.gguf \
   --local-dir "$LOCAL_LLM_MODEL_DIR"
 ```
 llama.cpp resolves shard 2 automatically from shard 1 — point the server at
@@ -187,6 +195,7 @@ llama.cpp resolves shard 2 automatically from shard 1 — point the server at
 LLM_MODEL=qwen4 LLM_KV=baseline ./scripts/start_server.sh   # Qwen4, stable
 LLM_MODEL=qwen4 LLM_KV=maxspeed ./scripts/start_server.sh   # Qwen4, fastest (F-002 patched)
 LLM_CTX=131072 ./scripts/start_server.sh                    # smaller context window
+LLM_MODEL=qwen4 LLM_VISION=1 ./scripts/start_server.sh      # Qwen4 + image inputs
 ```
 
 Behavior worth knowing:
@@ -194,7 +203,10 @@ Behavior worth knowing:
 - **Already-running guard:** refuses to start if a `llama-server` exists (prints its PID).
 - **VRAM-free wait:** 23+ GB frees slowly after a stop; the script waits (up to 180 s, `LLM_VRAM_WAIT`) instead of aborting with "failed to fit params".
 - **Health check:** waits for `/health`, then prints the confirmed `n_ctx` from `/props`.
+- **Warmup ping:** right after the health check the launcher sends one tiny completion (1 token) to prime the decode path (MTP draft state, sampling buffers); failure is non-fatal and the entry is too small to evict a meaningful prompt cache.
 - **Live metrics line:** decode tok/s, prompt tok/s, speculation acceptance %, ctx peak, VRAM, busy slots (`LLM_MONITOR=0` to disable).
+- **Maxspeed micro-batch:** `maxspeed` passes `--ubatch-size ${LLM_MTP_UBATCH:-512}` (raised from 256 on 2026-12-25 for faster prefill; ubatch affects prompt processing only, not decode). Lower to 256 if startup OOMs on tight VRAM.
+- **Vision:** `LLM_VISION=1` (or `LLM_MMPROJ=/path/to/mmproj-F16.gguf`) attaches the projector via `--mmproj`, so chat-completion requests may carry `image_url` content parts. The launcher looks for `mmproj-F16.gguf` next to the model file or in `MODEL_DIR` (prefers F16, then BF16, then any `mmproj-*.gguf`). Budget ~0.9 GB extra VRAM; on a tight 24 GB card pair it with a smaller context (`LLM_CTX=131072`) or `LLM_KV=baseline` if startup OOMs.
 - **Foreground:** `Ctrl+C` stops cleanly; logs at `$LOCAL_LLM_LOG_DIR/llama-server{,-mtp,-ngram}.log` (`tail -f`).
 - Stop from anywhere: `pkill -TERM -f llama-server`.
 
@@ -217,7 +229,7 @@ curl -s http://127.0.0.1:8080/slots | python3 -m json.tool   # slot state
 ```
 
 ### 6.4 Understanding the first-turn delay
-The first message ingests Cline's tool schemas + all `.clinerules` (after the 2026-12-16 slim-down: 5 rule files ≈1k tokens + 7 enabled MCP servers; previously ~47 KB of rules + 113+ MCP servers):
+The first message ingests Cline's tool schemas + all `.clinerules` (after the 2026-12-16 slim-down and the 2026-12-25 MCP trim: 5 rule files ≈1k tokens + **4 enabled MCP servers** — serena, desktop-commander, playwright, context7; previously ~47 KB of rules + 113+ MCP servers):
 minutes on first prefill, then **sub-second** follow-ups because `--cache-prompt`
 keeps the static prefix in VRAM. Keep rules/config static across a session —
 editing them mid-session invalidates the cache.
@@ -316,9 +328,27 @@ speed-mode menu and live metrics.
 python3 scripts/bench_llm.py --tag baseline          # A/B suite -> benchmarks/results/*.json
 python3 scripts/bench_llm.py --tag mtp --long        # include long-context suite
 python3 scripts/bench_llm.py --compare A.json B.json # diff runs (decode t/s, TTFT, output hashes)
-./scripts/benchmark.sh <tag>                         # wrapper with health-check
+python3 scripts/bench_llm.py --report [DIR]          # cross-run/model comparison tables
+./scripts/benchmark.sh <tag> [--long]               # wrapper: health-check + cache-protection guard + bench
+./scripts/benchmark.sh report|compare [args]        # pivot saved runs / diff two runs (no server needed)
 ./scripts/benchmark_all.sh --all                    # bench EVERY discovered model (launches its own server per model)
 nohup ./scripts/gpu_thermal_logger.sh >/dev/null 2>&1 </dev/null &   # temp/clock sampler
+```
+
+**Cache-protection guard:** benchmark traffic evicts the live server's single
+`--cache-prompt` slot (the agent's long-prefix cache), so every bench/eval
+wrapper checks this before running: interactive shells ask for confirmation;
+non-interactive runs abort unless acknowledged with `BENCH_ACK_CACHE_EVICTION=1`
+(`benchmark.sh`), `EVAL_ACK_CACHE_EVICTION=1` (`eval_quality.sh`), or
+`LCB_ACK_CACHE_EVICTION=1` (`eval_livecodebench.sh`).
+
+Quality evaluation against benchmark datasets (selection rationale, raw-harness
+usage, gotchas: [docs/EVALUATION.md](docs/EVALUATION.md)):
+
+```bash
+./scripts/eval_quality.sh smoke|core|frontier|full  # lm-evaluation-harness tiers vs the live server
+./scripts/eval_livecodebench.sh smoke|full          # LiveCodeBench via its own harness (.venv-lcb)
+./scripts/eval_dashboard.sh                         # Streamlit UI: queue runs, track progress, browse results (:8501)
 ```
 
 README run-table sync (two steps — `benchmark_all.sh` refreshes
@@ -348,6 +378,10 @@ Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/
 | First turn takes minutes | Normal: initial prefill of tool schemas + `.clinerules`. Follow-ups are cached. (If it regresses, check how many MCP servers are enabled — see `docs/agent-toolkit.md`.) |
 | Slow decode at >60k context | Expected: ~49–62 tok/s sustained at 63k–153k ctx (latency-bound, not thermal). Reduce context or checkpoint the session |
 | OOM at max-speed + 256k | q4_0 KV + MTP is tight on 24 GB; use `LLM_KV=baseline` for deep sessions (see `docs/performance/reports/`) |
+| Bench/eval aborts with a "will evict its prompt cache" warning | Cache-protection guard (see Phase 9). Confirm the prompt, or re-run with `BENCH_ACK_CACHE_EVICTION=1` / `EVAL_ACK_CACHE_EVICTION=1` / `LCB_ACK_CACHE_EVICTION=1` |
+| Maxspeed server OOMs at startup | `--ubatch-size 512` may not fit alongside q4_0 KV + MTP draft — retry with `LLM_MTP_UBATCH=256` |
+| Image inputs ignored / "image not supported" | Server was started without a projector — relaunch with `LLM_VISION=1` (needs `mmproj-F16.gguf` in `MODEL_DIR`; download menu option 5 fetches it) |
+| Vision server OOMs at startup | mmproj adds ~0.9 GB — reduce context (`LLM_CTX=131072`) or use `LLM_KV=baseline` |
 
 Full failure records, benchmark tables, and diagrams: [`docs/performance/`](docs/performance/README.md).
 External resources & attribution: [`docs/RESOURCES.md`](docs/RESOURCES.md).
