@@ -23,8 +23,10 @@
 # Env:
 #   LCB_PORT      server port              (default 8080)
 #   LCB_MODEL     served model alias       (default coder-primary)
-#   LCB_N         samples per problem      (default 1 — server runs -np 1 and
-#                 rejects n>1 per request; pass@1 from a single sample)
+#   LCB_N         samples per problem      (default 1; pass@1 from a single
+#                 sample. Multi-sample pass@k needs enough server slots —
+#                 llama-server caps per-request n (n_cmpl) at -np — so start
+#                 the server with LLM_SLOTS>=LCB_N; preflight enforces it.)
 #   LCB_TEMPERATURE  sampling temp         (default 0.2, LCB paper default)
 #   LCB_MAX_TOKENS   max tokens/sample     (default 2000, LCB default)
 #   LCB_MULTIPROCESS  parallel HTTP clients (default 4; server serializes,
@@ -90,6 +92,21 @@ if ! curl -s -m 5 "http://127.0.0.1:${PORT}/v1/models" | grep -q '"models"'; the
   echo "ERROR: no llama-server responding on :${PORT}. Start it first:" >&2
   echo "       ./scripts/start_server.sh" >&2
   exit 1
+fi
+
+# Multi-sample guard: llama-server caps OpenAI "n" (n_cmpl) at its -np slot
+# count (server-schema.cpp: hard_limits(1, n_parallel)). With LCB_N > 1 the
+# server must have been started with LLM_SLOTS >= LCB_N, or every request
+# fails with a schema error.
+if [ "${N}" -gt 1 ]; then
+  SLOTS="$(curl -s -m 5 "http://127.0.0.1:${PORT}/props" \
+    | grep -o '"total_slots":[0-9]*' | head -1 | cut -d: -f2)"
+  if [ -n "${SLOTS}" ] && [ "${N}" -gt "${SLOTS}" ]; then
+    echo "ERROR: LCB_N=${N} but the server on :${PORT} has total_slots=${SLOTS}." >&2
+    echo "       llama-server caps per-request n at -np. Restart with:" >&2
+    echo "         LLM_SLOTS=${N} ./scripts/start_server.sh" >&2
+    exit 1
+  fi
 fi
 
 # Cache-protection guard: LCB traffic evicts the live server's single

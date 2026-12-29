@@ -12,13 +12,16 @@
 # (best quantization of the discovered roster).
 # The VRAM prompt defaults to 24 GB (full card); LLM_VRAM overrides.
 #
-# Qwen4-35B-A3B-family models (filename heuristic: contains "qwen4"/"35b-a3b";
-# they ship MTP draft weights) also offer speed modes, merged from the retired
-# start_qwen4.sh on 2026-12-14:
+# Speed modes are gated by a capability probe (gguf_info.py --caps scans the
+# GGUF tensor directories for MTP/nextn draft weights — not a filename
+# heuristic). MTP-capable checkpoints (e.g. the Qwen4-35B-A3B family) get the
+# interactive menu, merged from the retired start_qwen4.sh on 2026-12-14:
 #   baseline = q8_0 KV, no speculation        (stable, ~120 tok/s)
 #   maxspeed = MTP n-max 2 + q4_0 KV + -bs    (fastest, +24-61% decode)
 #   ngram    = ngram-mod speculation, q8_0 KV (VRAM-neutral)
-# Safety merged too: already-running guard, VRAM-free wait, health check, logs.
+# LLM_KV=ngram works with ANY model (ngram-mod needs no draft weights); MTP
+# modes on a non-MTP checkpoint fall back to baseline with a warning.
+# Safety: already-running guard, VRAM-free wait, foreground logging.
 #
 # NOTE: installed llama.cpp is b13792 (source build, CUDA 11.8, F-002 patch
 #   applied): the MTP draft ctx is capped at 128k tokens (override with
@@ -31,17 +34,16 @@
 #                                  path. If a substring matches several quants of
 #                                  the same model, the largest file wins.
 #   LLM_VRAM=22                     target VRAM GB (skip prompt)
-#   LLM_KV=baseline|maxspeed|ngram  Qwen4 speed mode (default maxspeed)
+#   LLM_NGL=auto                    use llama.cpp auto-fit regardless of target
+#   LLM_KV=baseline|maxspeed|ngram  Speed mode (default maxspeed; MTP modes
+#                                  need detected MTP draft weights, ngram works
+#                                  with any model)
 #   LLM_CTX=320k|512k|524288       context window: raw token count or shorthand
 #                                  (any Nk/Nm, e.g. 100k, 320k, 1m). Skips the
 #                                  interactive prompt (default depends on model).
 #   LLM_MTP_DRAFTS=2                MTP draft count
 #   LLM_MTP_UBATCH=512              prefill micro-batch size (maxspeed default)
-#   LLM_VISION=0                    disable vision (ON by default: attaches a
-#                                  multimodal projector (mmproj-*.gguf) found
-#                                  next to the model or in MODEL_DIR, so image
-#                                  inputs work — Qwen4-35B-A3B is natively
-#                                  multimodal; ~0.9 GB extra VRAM for F16)
+#   LLM_VISION=0                    disable automatic projector selection
 #   LLM_MMPROJ=/path/to/mmproj.gguf explicit projector path (overrides search)
 #   LLM_SLOTS=2                    concurrent request slots (-np N); the ctx
 #                                  window is split across slots (~ctx/N tokens
@@ -84,11 +86,11 @@ fi
 # TSV columns: path, display, arch, quant, size_gb, layers, ctx, alias
 MODEL_PATHS=(); MODEL_DISPLAY=(); MODEL_QUANTS=()
 MODEL_SIZES=(); MODEL_LAYERS=(); MODEL_CTXS=(); MODEL_ALIASES=()
-while IFS=$'\t' read -r p d a q sg l c al; do
+while IFS=$'\034' read -r p d a q sg l c al; do
     MODEL_PATHS+=("$p"); MODEL_DISPLAY+=("$d"); MODEL_QUANTS+=("$q")
     MODEL_SIZES+=("$sg"); MODEL_LAYERS+=("$l"); MODEL_CTXS+=("$c")
     MODEL_ALIASES+=("$al")
-done <<< "${MODEL_TSV}"
+done <<< "${MODEL_TSV//$'\t'/$'\034'}"
 
 # Default selection = largest model by on-disk size (GB column, col 5).
 # One awk pass over the TSV; MODEL_TSV is non-empty (checked above).
@@ -142,8 +144,8 @@ fi
 # Resolution (number / substring / file path; largest file wins between quants
 # of the same model). On failure gguf_info.py prints the menu to stderr.
 MODEL_ROW="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --resolve "${model_choice}" "${MODEL_DIR}")" || exit 1
-IFS=$'\t' read -r ACTIVE_MODEL MODEL_NAME MODEL_ARCH MODEL_QUANT \
-    MODEL_SIZE_GB MODEL_LAYERS MODEL_CTX MODEL_ALIAS <<< "${MODEL_ROW}"
+IFS=$'\034' read -r ACTIVE_MODEL MODEL_NAME MODEL_ARCH MODEL_QUANT \
+    MODEL_SIZE_GB MODEL_LAYERS MODEL_CTX MODEL_ALIAS <<< "${MODEL_ROW//$'\t'/$'\034'}"
 
 if [ ! -f "${ACTIVE_MODEL}" ]; then
     echo "[!] Error: Model file not found at ${ACTIVE_MODEL}."
@@ -157,45 +159,56 @@ if [ -z "${WEIGHT_TOTAL_GB}" ] || [ "${WEIGHT_TOTAL_GB}" -lt 1 ]; then
     WEIGHT_TOTAL_GB=1
 fi
 
-# Block count drives the dynamic layer calculator; when metadata is missing,
-# assume full offload (-ngl 99) and let llama-server report if it cannot fit.
+# Block count drives the dynamic layer calculator for pinned hybrid offload.
 if [ -z "${MODEL_LAYERS}" ]; then
-    echo "[!] Warning: block count not detected for ${MODEL_NAME}; assuming full offload (-ngl 99)."
-    TOTAL_LAYERS=99
+    echo "[!] Warning: block count not detected for ${MODEL_NAME}; hybrid layer estimates are unavailable."
+    TOTAL_LAYERS=0
 else
     TOTAL_LAYERS="${MODEL_LAYERS}"
 fi
 
-# Qwen4-family heuristic: those models ship MTP draft weights and get the
-# speed-mode menu (baseline/maxspeed/ngram) merged from start_qwen4.sh.
+# Model-family heuristic (name-based): drives the 256k context DEFAULT only —
+# a machine-fit choice for the Qwen4 family, not a capability claim. Speed-mode
+# gating below uses the authoritative tensor probe instead (see HAS_MTP).
 lf_model="$(printf '%s %s %s' "${ACTIVE_MODEL}" "${MODEL_NAME}" "${MODEL_ALIAS}" | tr '[:upper:]' '[:lower:]')"
 IS_QWEN4=0
 case "${lf_model}" in
     *qwen4*|*35b-a3b*) IS_QWEN4=1 ;;
 esac
 
+# Capability probe (authoritative): scan the GGUF tensor directories for
+# MTP/nextn draft weights (gguf_info.py --caps). Any MTP-capable checkpoint
+# gets the speed-mode menu; non-MTP checkpoints never see MTP options.
+HAS_MTP=0
+_caps="$(python3 "${SCRIPT_DIR}/gguf_info.py" --caps "${ACTIVE_MODEL}" 2>/dev/null || true)"
+case " ${_caps} " in *mtp*) HAS_MTP=1 ;; esac
+
 # ---- Vision (multimodal) projector — ON by default; opt out via LLM_VISION=0 ----
 # Qwen4-35B-A3B is natively multimodal (image-text-to-text); vision needs the
 # companion projector file (mmproj-F16.gguf, ~858 MB) passed as --mmproj.
-# Search order: explicit $LLM_MMPROJ -> same dir as the model -> MODEL_DIR root;
-# prefers mmproj-F16.gguf, then mmproj-BF16.gguf, then any mmproj-*.gguf.
+# Search a dedicated model directory first. The shared MODEL_DIR projector is
+# only used for the Qwen4 family, not unrelated models in the same directory.
 MMPROJ=""
 MM_ARGS=()
 if [ -n "${LLM_MMPROJ:-}" ]; then
     if [ -f "${LLM_MMPROJ}" ]; then
         MMPROJ="${LLM_MMPROJ}"
     else
-        echo "[!] LLM_MMPROJ not found: ${LLM_MMPROJ} — continuing text-only."
+        echo "[!] LLM_MMPROJ not found: ${LLM_MMPROJ}" >&2
+        exit 1
     fi
 fi
 if [ -z "${MMPROJ}" ] && [ "${LLM_VISION:-1}" = "1" ]; then
     _model_dir="$(dirname "${ACTIVE_MODEL}")"
-    # Per-directory order (model dir first, then MODEL_DIR): F16 -> BF16 ->
-    # any mmproj-*.gguf. A stray mmproj in MODEL_DIR (e.g. Qwen4's root
-    # mmproj-F16.gguf) must NOT hijack another model's run — Muse-Glimmer
-    # ships mmproj-<model>-BF16.gguf next to its weights, which the exact-name
-    # prefs miss, so the per-dir glob fallback is what catches it.
-    for _d in "${_model_dir}" "${MODEL_DIR}"; do
+    # Per-directory preference: F16, BF16, then any mmproj-*.gguf.
+    _projector_dirs=()
+    if [ "${_model_dir%/}" != "${MODEL_DIR%/}" ]; then
+        _projector_dirs+=("${_model_dir}")
+    fi
+    if [ "${IS_QWEN4}" = "1" ]; then
+        _projector_dirs+=("${MODEL_DIR}")
+    fi
+    for _d in "${_projector_dirs[@]}"; do
         for _pref in mmproj-F16.gguf mmproj-BF16.gguf; do
             if [ -f "${_d}/${_pref}" ]; then MMPROJ="${_d}/${_pref}"; break 2; fi
         done
@@ -204,9 +217,8 @@ if [ -z "${MMPROJ}" ] && [ "${LLM_VISION:-1}" = "1" ]; then
         done
     done
     if [ -z "${MMPROJ}" ]; then
-        echo "[!] Vision enabled but no mmproj-*.gguf found next to the model or in"
-        echo "[!]   ${MODEL_DIR}. Continuing text-only. Download one with:"
-        echo "[!]   hf download unsloth/Qwen4-35B-A3B-GGUF mmproj-F16.gguf --local-dir ${MODEL_DIR}"
+        echo "[i] No model-specific projector found; running text-only."
+        echo "[i] Set LLM_MMPROJ to a compatible projector to enable vision."
     fi
 fi
 if [ -n "${MMPROJ}" ]; then
@@ -265,8 +277,12 @@ if [ -z "${LLM_CTX:-}" ]; then
         done
     fi
     if [ -z "${LLM_CTX:-}" ] && [ "${IS_QWEN4}" = "1" ]; then
-        LLM_CTX=262144
+        LLM_CTX="${MAX_CTX}"
     fi
+fi
+if [ -n "${LLM_CTX:-}" ] && ! [[ "${LLM_CTX}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[!] Invalid context window: ${LLM_CTX}." >&2
+    exit 1
 fi
 if [ -n "${LLM_CTX:-}" ]; then
     echo "[*] Context window: ${LLM_CTX} tokens."
@@ -289,11 +305,14 @@ else
     echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx ${LLM_CTX}"
 fi
 
-# ---- Qwen4 speed mode: interactive prompt (skipped if LLM_KV set or non-tty) ----
-if [ "${IS_QWEN4}" = "1" ]; then
+# ---- Speed mode: interactive menu (MTP-capable models) + env resolution ----
+# ngram-mod needs no draft weights, so LLM_KV=ngram works with ANY model.
+# MTP modes (maxspeed) require detected MTP draft weights; without them the
+# run falls back to baseline instead of failing at server start.
+if [ "${HAS_MTP}" = "1" ]; then
     if [ -z "${LLM_KV:-}" ] && [ -t 0 ] && [ "${DRY}" != "1" ]; then
         echo ""
-        echo "Qwen4 speed mode:"
+        echo "Speed mode (MTP draft weights detected):"
         echo "  1) baseline  (q8_0 KV, no speculation)   - stable, ~120 tok/s"
         echo "  2) maxspeed  (MTP n2 + q4_0 KV + -bs)    - fastest, +24-61%*"
         echo "  3) ngram     (ngram-mod, q8_0 KV)        - VRAM-neutral"
@@ -310,7 +329,7 @@ if [ "${IS_QWEN4}" = "1" ]; then
     case "${KV_MODE}" in
         baseline)
             KV="q8_0"; LOG="${LOG_DIR}/llama-server.log"
-            echo "[*] Qwen4 mode: BASELINE (q8_0 KV, no speculation)."
+            echo "[*] Speed mode: BASELINE (q8_0 KV, no speculation)."
             ;;
         ngram)
             KV="q8_0"
@@ -319,7 +338,7 @@ if [ "${IS_QWEN4}" = "1" ]; then
             SPEC_ARGS+=(--spec-ngram-mod-n-min "${LLM_NGRAM_NMIN:-48}")
             SPEC_ARGS+=(--spec-ngram-mod-n-match "${LLM_NGRAM_NMATCH:-24}")
             LOG="${LOG_DIR}/llama-server-ngram.log"
-            echo "[*] Qwen4 mode: NGRAM (ngram-mod, q8_0 KV)."
+            echo "[*] Speed mode: NGRAM (ngram-mod, q8_0 KV)."
             ;;
         *)
             KV="q4_0"
@@ -331,10 +350,35 @@ if [ "${IS_QWEN4}" = "1" ]; then
             SPEC_ARGS+=(--spec-draft-sampling greedy)
             BS_ARGS=(-bs)
             LOG="${LOG_DIR}/llama-server-mtp.log"
-            echo "[*] Qwen4 mode: MAX-SPEED (MTP n-max=${LLM_MTP_DRAFTS:-2}, ubatch=${LLM_MTP_UBATCH:-512}, q4_0 KV, -bs)."
+            echo "[*] Speed mode: MAX-SPEED (MTP n-max=${LLM_MTP_DRAFTS:-2}, ubatch=${LLM_MTP_UBATCH:-512}, q4_0 KV, -bs)."
             echo "[*]   NOTE: MTP draft ctx capped at 128k (LLAMA_MTP_DRAFT_CTX)."
             echo "[*]   Past that depth the request continues at baseline speed"
             echo "[*]   (F-002 patch guard) — or pick mode 1 for q8_0/no speculation."
+            ;;
+    esac
+elif [ -n "${LLM_KV:-}" ]; then
+    # Non-MTP model with LLM_KV set: ngram is universally supported; MTP modes
+    # are not — say so instead of silently ignoring the request.
+    case "${KV_MODE}" in
+        ngram)
+            KV="q8_0"
+            SPEC_ARGS+=(--spec-type ngram-mod)
+            SPEC_ARGS+=(--spec-ngram-mod-n-max "${LLM_NGRAM_NMAX:-64}")
+            SPEC_ARGS+=(--spec-ngram-mod-n-min "${LLM_NGRAM_NMIN:-48}")
+            SPEC_ARGS+=(--spec-ngram-mod-n-match "${LLM_NGRAM_NMATCH:-24}")
+            LOG="${LOG_DIR}/llama-server-ngram.log"
+            echo "[*] Speed mode: NGRAM (ngram-mod, q8_0 KV) — no MTP weights, ngram only."
+            ;;
+        baseline)
+            KV="q8_0"; LOG="${LOG_DIR}/llama-server.log"
+            echo "[*] Speed mode: BASELINE (q8_0 KV, no speculation)."
+            ;;
+        *)
+            echo "[!] LLM_KV=${KV_MODE} requested but ${MODEL_NAME} has no MTP"
+            echo "[!]   draft weights (tensor probe found none) — falling back to"
+            echo "[!]   baseline (q8_0 KV, no speculation). Use LLM_KV=ngram for"
+            echo "[!]   speculation on this model."
+            KV="q8_0"; LOG="${LOG_DIR}/llama-server.log"
             ;;
     esac
 fi
@@ -381,7 +425,7 @@ DEFAULT_VRAM_GB=24
 echo "How much GPU VRAM (in GB) would you like to allocate to this LLM?"
 echo "  - Enter '0' for CPU-only (0 GB VRAM, 100% in System RAM)"
 echo "  - Enter a number between 4 and 24 (e.g. 8, 10, 12, 16, 22, 24)"
-echo "  - Press Enter to use the default (${DEFAULT_VRAM_GB} GB, full offload)"
+echo "  - Press Enter for the default (${DEFAULT_VRAM_GB} GB, automatic GPU fit)"
 if [ "${FREE_VRAM_GB}" -lt "${DEFAULT_VRAM_GB}" ]; then
     echo "[!] Only ${FREE_VRAM_GB} GB currently free — accepting the ${DEFAULT_VRAM_GB} GB"
     echo "[!]   default may OOM while other processes hold VRAM. The launcher waits"
@@ -396,8 +440,8 @@ else
 fi
 
 if ! [[ "${TARGET_VRAM_GB}" =~ ^[0-9]+$ ]]; then
-    echo "[!] Invalid number: ${TARGET_VRAM_GB}. Defaulting to ${FREE_VRAM_GB}."
-    TARGET_VRAM_GB="${FREE_VRAM_GB}"
+    echo "[!] Invalid VRAM target: ${TARGET_VRAM_GB}." >&2
+    exit 1
 fi
 
 KV_RESERVE_GB=2
@@ -406,10 +450,14 @@ if [ "${TARGET_VRAM_GB}" -le 2 ]; then
     CONTEXT_SIZE=16384
     echo "[*] Mode: CPU Only. 0 MB VRAM. Running 100% in 64 GB System RAM."
 elif [ "${TARGET_VRAM_GB}" -ge 21 ]; then
-    GPU_LAYERS=99
+    GPU_LAYERS=auto
     CONTEXT_SIZE="${MAX_CTX}"
-    echo "[*] Mode: Full GPU offload. ${GPU_LAYERS} layers, ${CONTEXT_SIZE} ctx."
+    echo "[*] Mode: Automatic GPU fit; remaining layers use system RAM."
 else
+    if [ "${TOTAL_LAYERS}" -eq 0 ] && [ "${LLM_NGL:-}" != "auto" ]; then
+        echo "[!] Cannot estimate hybrid GPU layers without a model block count; use LLM_NGL=auto or LLM_VRAM=0." >&2
+        exit 1
+    fi
     WEIGHT_VRAM_GB=$(( TARGET_VRAM_GB - KV_RESERVE_GB ))
     if [ "${WEIGHT_VRAM_GB}" -lt 1 ]; then WEIGHT_VRAM_GB=1; fi
     GPU_LAYERS=$(( (WEIGHT_VRAM_GB * TOTAL_LAYERS) / WEIGHT_TOTAL_GB ))
@@ -426,7 +474,7 @@ CONTEXT_SIZE="${LLM_CTX:-${CONTEXT_SIZE}}"
 # reflect the real allocation behavior, so the actual load attempt is always
 # allowed to run. If the KV cache doesn't fit, llama.cpp fails at load and
 # the genuine error is printed on the cmd (see the post-launch diagnostics).
-if [ "${CONTEXT_SIZE}" -gt 262144 ] && [ "${GPU_LAYERS}" -ge "${TOTAL_LAYERS}" ]; then
+if [ "${CONTEXT_SIZE}" -gt 262144 ] && [ "${GPU_LAYERS}" = "auto" ]; then
     echo "[i] Note: ctx ${CONTEXT_SIZE} exceeds the measured full-offload fit on this card"
     echo "[i]   (~23.7 GB used at 256k). Proceeding anyway — if the KV cache doesn't fit,"
     echo "[i]   llama.cpp will fail at load and the real error will be shown below."
@@ -439,6 +487,10 @@ fi
 # ~CONTEXT_SIZE/N tokens; total KV memory is roughly unchanged but per-request
 # headroom shrinks. Default 1 (single slot, full ctx per request).
 SLOTS="${LLM_SLOTS:-1}"
+if ! [[ "${SLOTS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[!] Invalid slot count: ${SLOTS}." >&2
+    exit 1
+fi
 if [ "${SLOTS}" -gt 1 ]; then
     echo "[i] LLM_SLOTS=${SLOTS}: ctx ${CONTEXT_SIZE} split across ${SLOTS} slots"
     echo "[i]   (~$((CONTEXT_SIZE / SLOTS)) tokens per concurrent request)."
@@ -447,7 +499,7 @@ fi
 echo "================================================================="
 echo "[*] Launching llama-server:"
 echo "    - Model:          ${ACTIVE_MODEL}"
-echo "    - GPU Layers:     ${GPU_LAYERS}"
+echo "    - GPU Layers:     ${LLM_NGL:-${GPU_LAYERS}}"
 echo "    - Context Window: ${CONTEXT_SIZE} tokens"
 echo "    - Slots:          ${SLOTS} concurrent request slot(s)"
 echo "    - KV Cache:       ${KV}"
@@ -492,14 +544,13 @@ fi
 # removed: the metrics poller fought the server's own stdout for the terminal,
 # and llama-server already logs per-request throughput itself.
 #
-# Intelligent offload fallback: the first attempt uses the requested -ngl. If
-# the load dies with a VRAM/OOM error, we retry once WITHOUT -ngl so
-# llama.cpp's built-in auto-fit (common_fit_params) picks the largest layer
-# count that fits in VRAM and keeps the remainder in system RAM. Set
-# LLM_NGL=auto to skip the pinned attempt and start in auto-fit directly.
+# Auto-fit is the default for the full-card target. Pinned partial/CPU targets
+# are not retried with auto-fit because that could exceed the requested budget.
 if [ "${LLM_NGL:-}" = "auto" ]; then
-    NGL_ARGS=()
+    NGL_ARGS=(-ngl auto --fit on)
     echo "[*] LLM_NGL=auto: llama.cpp auto-fit will decide GPU layers."
+elif [ "${GPU_LAYERS}" = "auto" ]; then
+    NGL_ARGS=(-ngl auto --fit on)
 else
     NGL_ARGS=(-ngl "${GPU_LAYERS}")
 fi
@@ -522,23 +573,16 @@ launch_server() {
         ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} \
         ${MM_ARGS[@]+"${MM_ARGS[@]}"} \
         2>&1 | tee "${LOG}"
-    return "${PIPESTATUS[0]}"
+    local -a status=("${PIPESTATUS[@]}")
+    if [ "${status[0]}" -ne 0 ]; then
+        return "${status[0]}"
+    fi
+    return "${status[1]}"
 }
 
-launch_server
-RC=$?
-
-# OOM auto-retry: only for VRAM-type failures on a pinned -ngl attempt, and
-# never after a user stop (130/143). The retry lets llama.cpp auto-fit layers.
-if [ "${RC}" -ne 0 ] && [ "${RC}" -ne 130 ] && [ "${RC}" -ne 143 ] \
-   && [ "${#NGL_ARGS[@]}" -gt 0 ] \
-   && grep -qaE 'out of memory|OOM|cuda.*(malloc|alloc).*fail|failed to allocate|GGML_ASSERT|CUDA error' "${LOG}" 2>/dev/null; then
-    echo "" >&2
-    echo "[!] Full offload (-ngl ${GPU_LAYERS}) failed with a VRAM error." >&2
-    echo "[!] Retrying WITHOUT -ngl: llama.cpp auto-fit will load as many" >&2
-    echo "[!] layers as fit in VRAM and keep the rest in system RAM." >&2
-    NGL_ARGS=()
-    launch_server
+if launch_server; then
+    RC=0
+else
     RC=$?
 fi
 
@@ -549,7 +593,7 @@ elif [ "${RC}" -ne 0 ]; then
     # KV-cache overflow (e.g. an oversized ctx on a 24 GB card) is obvious on
     # the cmd instead of a bare exit code.
     echo "[!] llama-server exited with code ${RC}." >&2
-    oom_lines=$(grep -inE 'out of memory|OOM|cuda.*(malloc|alloc).*fail|failed to (allocate|fit|alloc)|GGML_ASSERT|CUDA error|abort' "${LOG}" 2>/dev/null | tail -n 10)
+    oom_lines=$(grep -inE 'out of memory|OOM|cuda.*(malloc|alloc).*fail|failed to (allocate|fit|alloc)|GGML_ASSERT|CUDA error|abort' "${LOG}" 2>/dev/null | tail -n 10 || true)
     if [ -n "${oom_lines}" ]; then
         echo "[!] Failure reason (matched in ${LOG}):" >&2
         echo "${oom_lines}" >&2

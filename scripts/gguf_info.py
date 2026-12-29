@@ -15,6 +15,9 @@ Usage:
   python3 scripts/gguf_info.py --all MODEL_DIR           # grouped JSON list
   python3 scripts/gguf_info.py --all --tsv MODEL_DIR     # TSV rows for bash
   python3 scripts/gguf_info.py --all --tsv --row N DIR   # single row (1-based)
+  python3 scripts/gguf_info.py --caps FILE.gguf          # capability tokens
+                                                         # ('mtp' = ships MTP
+                                                         #  draft weights)
 
 TSV columns: path, display_name, arch, quant, size_gb, layers, ctx, alias
 (empty string where metadata is unavailable; split GGUFs are grouped and the
@@ -33,6 +36,7 @@ SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 # Qwen4-35B-A3B). They are not standalone models — discovery skips them;
 # start_server.sh attaches them to the matching base model via --mmproj.
 MMPROJ_RE = re.compile(r"^mmproj[-_].*\.gguf$", re.IGNORECASE)
+DRAFT_RE = re.compile(r"^dflash[-_].*\.gguf$", re.IGNORECASE)
 
 # Quantization token in the filename, e.g. Q4_K_M, UD-IQ4_XS, Q8_0, BF16.
 # Filename wins over general.file_type because newer llama.cpp builds and
@@ -135,6 +139,71 @@ class GGUFReader:
             kv[key] = self._value(vtype)
         return kv
 
+    def iter_tensor_names(self):
+        """Yield tensor names from the tensor-info directory (after metadata).
+
+        Each entry: name (str), n_dims (uint32), dims (uint64 * n_dims),
+        type (uint32), offset (uint64). Only the name is kept; the rest is
+        skipped so this stays fast on multi-GB files.
+        """
+        len_fmt = "<I" if self.v1 else "<Q"
+        for _ in range(self.tensor_count):
+            n = self._uint(len_fmt)
+            name = self.f.read(n).decode("utf-8", "replace")
+            nd = self._uint("<I")
+            self.f.seek(nd * 8, os.SEEK_CUR)   # dims: uint64 each
+            self.f.seek(4 + 8, os.SEEK_CUR)    # type (uint32) + offset (uint64)
+            yield name
+
+
+def _shard_group(path):
+    """All sibling shard paths for a split GGUF (a single file returns itself).
+
+    MTP draft weights can live in any shard, so capability scans must cover
+    the whole group, not just the first shard (the loadable entry point).
+    """
+    m = SHARD_RE.search(path)
+    if not m:
+        return [path]
+    prefix = path[:m.start()]
+    total = int(m.group(2))
+    group = []
+    for i in range(1, total + 1):
+        p = "%s-%05d-of-%05d.gguf" % (prefix, i, total)
+        if os.path.isfile(p):
+            group.append(p)
+    return group or [path]
+
+
+def detect_caps(path):
+    """Capability tokens for a model, scanned from GGUF tensor directories.
+
+    'mtp' — the file (or its shards) contain MTP/nextn draft weights, i.e.
+    llama.cpp can run --spec-type draft-mtp against this checkpoint without a
+    separate draft model. Detection is by tensor name (authoritative; matches
+    LLM_TENSOR_NEXTN_* / mtp_* names in src/models/qwen4exp.cpp), never by
+    filename heuristic. Verified: Qwen4-35B-A3B GGUFs report mtp; Muse,
+    Kimi-Linear and GLM checkpoints report none.
+    """
+    caps = set()
+    for p in _shard_group(path):
+        try:
+            reader = GGUFReader(p)
+        except Exception:
+            continue  # unreadable shard: degrade, don't fail the scan
+        try:
+            reader.read_metadata()
+            for name in reader.iter_tensor_names():
+                ln = name.lower()
+                if "mtp" in ln or "nextn" in ln:
+                    caps.add("mtp")
+                    break
+        finally:
+            reader.close()
+        if "mtp" in caps:
+            break
+    return sorted(caps)
+
 
 def alias_for(basename):
     """Server alias for a model file.
@@ -218,7 +287,7 @@ def scan_dir(root, depth=3):
     parts. Entries with unparseable metadata degrade to filename-only info
     instead of disappearing.
     """
-    shards = {}   # prefix -> list of (part_number, path)
+    shards = {}   # (directory, prefix, total) -> list of (part_number, path)
     singles = []  # standalone .gguf paths
     root = os.path.abspath(root)
     root_depth = root.rstrip(os.sep).count(os.sep)
@@ -232,19 +301,23 @@ def scan_dir(root, depth=3):
         for fn in sorted(filenames):
             if not fn.lower().endswith(".gguf"):
                 continue
-            if MMPROJ_RE.match(fn):
+            if MMPROJ_RE.match(fn) or DRAFT_RE.match(fn):
                 continue
             full = os.path.join(dirpath, fn)
             m = SHARD_RE.search(fn)
             if m:
-                shards.setdefault(fn[:m.start()], []).append(
+                shards.setdefault((dirpath, fn[:m.start()], int(m.group(2))), []).append(
                     (int(m.group(1)), full))
             else:
                 singles.append(full)
 
     entries = []
-    for prefix, parts in shards.items():
+    for (directory, prefix, expected), parts in shards.items():
         parts.sort()
+        if [part for part, _ in parts] != list(range(1, expected + 1)):
+            print("[!] skipping incomplete GGUF shard set: %s" %
+                  os.path.join(directory, prefix), file=sys.stderr)
+            continue
         first = parts[0][1]
         total = 0
         for _, p in parts:
@@ -376,6 +449,10 @@ def main():
                          "no-match/ambiguity (stderr), exit 1")
     ap.add_argument("--sh-eval", action="store_true",
                     help="single-file mode: print shell-eval'able GGUF_* vars")
+    ap.add_argument("--caps", action="store_true",
+                    help="single-file mode: print capability tokens detected "
+                         "from tensor directories (e.g. 'mtp'); scans all "
+                         "shards of a split model")
     ap.add_argument("--menu", action="store_true",
                     help="with --all: print the numbered menu (same format "
                          "start_server.sh shows)")
@@ -415,6 +492,12 @@ def main():
                 print(_tsv_row(e))
             return 0
         print(json.dumps(entries, indent=2))
+        return 0
+
+    if args.caps:
+        if len(args.files) != 1:
+            ap.error("--caps requires exactly one file argument")
+        print(" ".join(detect_caps(args.files[0])))
         return 0
 
     if args.sh_eval:
