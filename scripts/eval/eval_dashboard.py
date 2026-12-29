@@ -57,6 +57,91 @@ LOGS_DIR = STATE_DIR / "logs"
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
+# --- YAML config bridge (G6) ---------------------------------------------------
+# UI defaults (server port, speed profiles, eval concurrency/timeout, per-model
+# VRAM targets) come from configs/settings.yaml + configs/models.yaml through
+# scripts/yconf.py — the same source the wrappers use, so the dashboard cannot
+# drift from them. Degrades to documented fallbacks when PyYAML or the configs
+# are unavailable (the dashboard must still open).
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+try:
+    import yconf  # noqa: E402
+except ImportError:
+    yconf = None  # type: ignore[assignment]
+
+# Fallbacks mirror configs/settings.yaml (kept in sync by tests/test_yconf.py
+# leaf-coverage only for the YAML itself; these are last-resort literals).
+_FALLBACK_PORT = 8080
+_FALLBACK_EVAL = {"concurrency": 2, "timeout": 900}
+_FALLBACK_PROFILES = ["maxspeed", "baseline", "ngram"]
+_FALLBACK_VRAM_GB = 24
+
+
+def _settings() -> dict:
+    if yconf is None:
+        return {}
+    try:
+        return yconf.load_settings()
+    except Exception:  # noqa: BLE001 — broken YAML must not kill the UI
+        return {}
+
+
+def cfg_port() -> int:
+    return int((_settings().get("server") or {}).get("port", _FALLBACK_PORT))
+
+
+def cfg_eval() -> dict:
+    ev = {**_FALLBACK_EVAL, **(_settings().get("eval") or {})}
+    return ev
+
+
+def cfg_profiles() -> list[str]:
+    """Speed profiles defined in settings.yaml (selectbox options)."""
+    prof = _settings().get("speed_profiles") or {}
+    return list(prof) or list(_FALLBACK_PROFILES)
+
+
+def cfg_vram_default(model: dict | None = None) -> int:
+    """VRAM target default: registry per-model value, else settings.yaml."""
+    if model is not None and yconf is not None:
+        try:
+            entry = yconf.match_model(
+                yconf.load_models(), model.get("path", ""),
+                model.get("name", ""), model.get("alias", ""))
+            v = (entry or {}).get("vram_target_gb")
+            if v:
+                return int(v)
+        except Exception:  # noqa: BLE001
+            pass
+    v = (_settings().get("vram") or {}).get("default_target_gb")
+    return int(v or _FALLBACK_VRAM_GB)
+
+
+def model_caps(path: str) -> set[str]:
+    """Capability tokens for a GGUF (gguf_info.py --caps; 'mtp' = draft weights)."""
+    try:
+        out = subprocess.run(
+            ["python3", str(SCRIPTS / "gguf_info.py"), "--caps", path],
+            capture_output=True, text=True, timeout=120, cwd=str(REPO))
+        return set(out.stdout.split()) if out.returncode == 0 else set()
+    except (subprocess.SubprocessError, OSError):
+        return set()
+
+
+def registry_tokenizer(m: dict) -> dict | None:
+    """The model's registry `tokenizer:` pairing (None when unregistered)."""
+    if yconf is None:
+        return None
+    try:
+        entry = yconf.match_model(
+            yconf.load_models(), m.get("path", ""),
+            m.get("name", ""), m.get("alias", ""))
+        tok = (entry or {}).get("tokenizer") or {}
+        return tok or None
+    except Exception:  # noqa: BLE001
+        return None
+
 LM_TASKS = [
     ("humaneval", "HumanEval — 164 Python problems, pass@1"),
     ("humaneval_plus", "HumanEval+ — HumanEval with hardened tests"),
@@ -665,7 +750,9 @@ def main() -> None:
     with st.sidebar:
         st.header("🖥️ Server")
         port = st.number_input("llama-server port", min_value=1024,
-                               max_value=65535, value=8080, step=1)
+                               max_value=65535, value=cfg_port(), step=1,
+                               help="Default from configs/settings.yaml "
+                                    "server.port.")
         served = probe_server(int(port))
         if served:
             st.success(f"Serving: **{served['id']}**"
@@ -696,14 +783,34 @@ def main() -> None:
                 "Auto-switch server between models", value=False,
                 help="Stops the current llama-server and loads the next model "
                      "via start_server.sh. Interrupts any in-flight requests!")
-            vram, kv, ctx = 22, "maxspeed", 0
+            vram_default = cfg_vram_default(
+                selected_models[0] if selected_models else None)
+            vram, kv, ctx = vram_default, cfg_profiles()[0], 0
             if auto_switch:
                 st.warning("⚠️ Switching STOPS the running server (in-flight "
                            "requests are interrupted) and takes minutes for "
                            "large models.")
-                vram = st.number_input("VRAM target (GB)", 1, 128, 22)
-                kv = st.selectbox("KV mode (Qwen4 only)",
-                                  ["maxspeed", "baseline", "ngram"], 0)
+                vram = st.number_input("VRAM target (GB)", 1, 128, vram_default,
+                                       help="Default: the model's registry "
+                                            "vram_target_gb (models.yaml), "
+                                            "else settings.yaml "
+                                            "vram.default_target_gb.")
+                profiles = cfg_profiles()
+                kv = st.selectbox("KV / speed mode", profiles, 0,
+                                  help="Profiles from settings.yaml "
+                                       "speed_profiles. maxspeed needs MTP "
+                                       "draft weights in the model (probed "
+                                       "below); non-MTP models fall back "
+                                       "with a note at launch.")
+                # Capability gate (G6): warn when the chosen mode needs MTP
+                # but a selected model has no draft weights. The launcher
+                # itself falls back gracefully — this just surfaces it early.
+                if "maxspeed" in (kv,):
+                    for m in selected_models:
+                        if "mtp" not in model_caps(m["path"]):
+                            st.warning(f"⚠️ **{m['name']}** ships no MTP draft "
+                                       "weights — maxspeed will fall back to "
+                                       "baseline at launch.")
                 ctx = st.number_input("Context override (0 = script default)",
                                       0, 1048576, 0, step=4096)
 
@@ -734,16 +841,23 @@ def main() -> None:
                                            "bench_<stamp>_<tag>.json")
 
         st.header("⚙️ Options")
+        _ev = cfg_eval()
         limit = st.number_input("--limit (0 = full benchmark)", 0, 100000, 0,
                                 step=5, help="Caps samples per task "
                                 "(lm-eval only).")
-        concurrency = st.number_input("lm-eval concurrency", 1, 32, 2)
-        timeout = st.number_input("lm-eval per-request timeout (s)", 30, 7200, 900)
+        concurrency = st.number_input("lm-eval concurrency", 1, 32,
+                                      int(_ev["concurrency"]),
+                                      help="Default: settings.yaml eval.concurrency.")
+        timeout = st.number_input("lm-eval per-request timeout (s)", 30, 7200,
+                                  int(_ev["timeout"]),
+                                  help="Default: settings.yaml eval.timeout.")
         tokenizer = st.text_input(
             "Tokenizer (local path or HF repo id)",
-            help="Blank = wrapper default (Qwen4-35B-A3B tokenizer-compat — "
-                 "correct ONLY for Qwen4 models). For other models enter a "
-                 "local tokenizer dir or an HF repo id.")
+            help="Blank = the model's registry tokenizer pairing "
+            "(models.yaml `tokenizer:`), resolved by eval_quality.sh from "
+            "the served model; missing dirs are auto-downloaded, and a "
+            "model with no pairing fails loudly instead of silently using "
+            "another model's tokenizer.")
         ack_cache = st.checkbox(
             "Acknowledge prompt-cache eviction", value=True,
             help="Eval/bench traffic evicts the live server's warm "
@@ -772,10 +886,16 @@ def main() -> None:
                     continue
                 jobs.append(make_switch_job(m, int(port), int(vram), kv, int(ctx)))
             if tasks:
-                if not tokenizer.strip() and "qwen4" not in m["name"].lower():
-                    warnings.append(
-                        f"**{tag}**: lm-eval tokenizer left blank — the Qwen4 "
-                        "default tokenizer will be used (possibly wrong).")
+                if not tokenizer.strip():
+                    # G1: the wrapper resolves the tokenizer from the model's
+                    # registry pairing; warn only when that pairing is missing
+                    # (the run would then fail loudly at preflight).
+                    if registry_tokenizer(m) is None and yconf is not None:
+                        warnings.append(
+                            f"**{tag}**: lm-eval tokenizer left blank and no "
+                            "registry `tokenizer:` pairing — the run will "
+                            "abort at preflight. Enter a tokenizer path/repo "
+                            "or add the pairing to models.yaml.")
                 jobs.append(make_lmeval_job(tag, int(port), tasks, {
                     "limit": int(limit), "concurrency": int(concurrency),
                     "timeout": int(timeout), "tokenizer": tokenizer.strip(),

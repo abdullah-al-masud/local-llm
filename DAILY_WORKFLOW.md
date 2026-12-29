@@ -54,6 +54,15 @@ cd /path/to/local-llm   # your clone of this repository
 ./scripts/service_manager.sh install
 ```
 
+The installer renders `configs/local-llm.service` (a template) into
+`~/.config/systemd/user/`: it substitutes this repo's path and the `LLM_*`
+environment defaults (model, VRAM target, context, speed mode) from your
+`config.env` / `configs/*.yaml`, prompting for the model if needed. The unit
+execs `scripts/start_server.sh`, so the service uses exactly the same
+config/registry/flag logic as a manual launch. To preview instead of install:
+`./scripts/service_manager.sh render`; override defaults with
+`LLM_MODEL=qwen4 LLM_VRAM=24 ./scripts/service_manager.sh install`.
+
 ### Daily Operations:
 - **Auto-started on boot:** Open VS Code and start coding immediately.
 - **Check server status:**
@@ -124,8 +133,8 @@ documented in [docs/EVALUATION.md](docs/EVALUATION.md).
 | **Start** | `./scripts/start_server.sh` (interactive: auto-discovered model menu + VRAM + speed mode; or `LLM_MODEL=qwen4 LLM_KV=maxspeed` for no-prompts) | `./scripts/service_manager.sh start` |
 | **Stop (Free VRAM)** | Press `Ctrl+C` in terminal | `./scripts/service_manager.sh stop` |
 | **Status Check** | Check open terminal | `./scripts/service_manager.sh status` |
-| **Change Model** | Select any model from the auto-discovered menu (`./scripts/list_models.sh`) | Edit model path in `configs/local-llm.service` |
-| **Change Context Size** | `LLM_CTX=<tokens>` env var before launch | Edit `configs/local-llm.service` |
-| **Vision (image input)** | `LLM_VISION=1` env var before launch (attaches `mmproj-F16.gguf` via `--mmproj`; download it with `./scripts/download_models.sh` option 5/6 or `hf download unsloth/Qwen4-35B-A3B-GGUF mmproj-F16.gguf --local-dir $LOCAL_LLM_MODEL_DIR`) | Edit `configs/local-llm.service` and add `--mmproj /path/to/mmproj-F16.gguf` |
+| **Change Model** | Select any model from the auto-discovered menu (`./scripts/list_models.sh`) | Edit `Environment=LLM_MODEL=` in `~/.config/systemd/user/local-llm.service`, then `restart` |
+| **Change Context Size** | `LLM_CTX=<tokens>` env var before launch | Edit `Environment=LLM_CTX=` in the installed unit, then `restart` |
+| **Vision (image input)** | `LLM_VISION=1` env var before launch (attaches `mmproj-F16.gguf` via `--mmproj`; download it with `./scripts/download_models.sh` option 5/6 or `hf download unsloth/Qwen4-35B-A3B-GGUF mmproj-F16.gguf --local-dir $LOCAL_LLM_MODEL_DIR`) | Add `Environment=LLM_VISION=1` to the installed unit (the launcher finds the projector itself), then `restart` |
 | **Benchmark all models** | `./scripts/eval/speed/benchmark_all.sh --all` (stop the daily server first) | — |
 | **Quality evaluation** | `./scripts/eval/quality/eval_quality.sh smoke/core/frontier`; LiveCodeBench via `eval_livecodebench.sh`; UI via `eval_dashboard.sh` (server must be running; cache-eviction ack may be required) | same — the service is just the server |

@@ -19,7 +19,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# Repo root: scripts/eval -> repo (.venv-dash lives at the repo root; the
+# eval/ reorg kept the old scripts/-relative .. here by mistake — fixed
+# 2026-12-30).
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 VENV="${REPO_ROOT}/.venv-dash"
 PORT="${DASH_PORT:-8501}"
 
@@ -27,11 +30,11 @@ if [[ ! -x "${VENV}/bin/streamlit" ]]; then
     echo "[*] Creating dashboard venv at ${VENV} ..."
     if command -v uv >/dev/null 2>&1; then
         uv venv "${VENV}" --python 3.11
-        uv pip install --python "${VENV}/bin/python" streamlit requests
+        uv pip install --python "${VENV}/bin/python" streamlit requests pyyaml
     else
         python3 -m venv "${VENV}"
         "${VENV}/bin/pip" install --upgrade pip
-        "${VENV}/bin/pip" install streamlit requests
+        "${VENV}/bin/pip" install streamlit requests pyyaml
     fi
 fi
 

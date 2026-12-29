@@ -273,18 +273,22 @@ Streamlit app that wraps the CLI harnesses from §1–§6 behind a browser UI:
 DASH_PORT=9000 DASH_BROWSER=1 ./scripts/eval/eval_dashboard.sh
 ```
 
-The launcher creates `.venv-dash/` (Python 3.11 + `streamlit` + `requests`,
-gitignored via `.venv-*/`) on first run, then serves the UI headless on
-`127.0.0.1`.
+The launcher creates `.venv-dash/` (Python 3.11 + `streamlit` + `requests` +
+`pyyaml`, gitignored via `.venv-*/`) on first run, then serves the UI headless
+on `127.0.0.1`.
 
 **What it does**
 
 - **Sidebar** — shows the live llama-server status on a configurable port
-  (default `8080`), lists discovered GGUFs (`scripts/list_models.sh --json`),
-  and lets you multi-select models and benchmarks: any lm-eval task from §1
-  (with `--limit`, concurrency, timeout, tokenizer overrides) and/or
-  LiveCodeBench (smoke/full + release picker). GPQA Diamond is excluded
-  (gated dataset), matching §1.
+  (default from `settings.yaml server.port`), lists discovered GGUFs
+  (`scripts/list_models.sh --json`, incl. registry `search_dirs`), and lets
+  you multi-select models and benchmarks: any lm-eval task from §1 (with
+  `--limit`; concurrency/timeout default from `settings.yaml eval:`; tokenizer
+  blank = the model's registry pairing) and/or LiveCodeBench (smoke/full +
+  release picker). GPQA Diamond is excluded (gated dataset), matching §1.
+  Auto-switch VRAM/KV defaults come from the registry (`vram_target_gb`,
+  `speed_profiles`); a warning flags maxspeed selections for models without
+  MTP draft weights (`gguf_info.py --caps`).
 - **▶ Queue runs** — jobs are appended to a file-backed queue
   (`/tmp/eval-dashboard/jobs.json`, override `EVAL_DASH_STATE`) and executed
   **sequentially** by a daemon thread inside the Streamlit process. Each job

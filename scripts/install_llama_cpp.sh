@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Setup & Build llama.cpp with CUDA support for NVIDIA RTX 3090 Ti
+# Setup & Build llama.cpp with CUDA support.
+# CUDA compute architecture is auto-detected from the installed GPU
+# (nvidia-smi compute_cap); override with LLM_CUDA_ARCH=NN or
+# CMAKE_CUDA_ARCHITECTURES='NN;MM'.
 # ==============================================================================
 
 set -euo pipefail
@@ -35,6 +38,32 @@ fi
 
 echo "[*] Using CUDA Compiler: $(which nvcc) ($(nvcc --version | grep release || true))"
 
+# ---- CUDA compute-architecture detection (G3) -------------------------------
+# The old hardcoded "86" only fit the reference RTX 3090 Ti (Ampere).
+# Precedence: CMAKE_CUDA_ARCHITECTURES (exact CMake value, e.g. "80;86;89")
+#   -> LLM_CUDA_ARCH (single arch, e.g. "89", "120")
+#   -> nvidia-smi compute_cap of the first GPU ("8.6" -> "86")
+#   -> 86 with a warning (keeps the historical reference behaviour).
+detect_cuda_arch() {
+    if [ -n "${CMAKE_CUDA_ARCHITECTURES:-}" ]; then
+        printf '%s' "${CMAKE_CUDA_ARCHITECTURES}"
+        return 0
+    fi
+    local arch="${LLM_CUDA_ARCH:-}"
+    if [ -z "${arch}" ] && command -v nvidia-smi >/dev/null 2>&1; then
+        arch="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null \
+            | head -1 | tr -d '[:space:].')"
+    fi
+    if [ -z "${arch}" ]; then
+        echo "[!] Could not detect GPU compute capability (no nvidia-smi?);" >&2
+        echo "    defaulting to 86 (Ampere). Override with LLM_CUDA_ARCH=NN or" >&2
+        echo "    CMAKE_CUDA_ARCHITECTURES='NN;MM'." >&2
+        arch="86"
+    fi
+    printf '%s' "${arch}"
+}
+CUDA_ARCH="$(detect_cuda_arch)"
+
 if [ -d "${INSTALL_DIR}" ]; then
     echo "[*] llama.cpp repository exists at ${INSTALL_DIR}."
     cd "${INSTALL_DIR}"
@@ -44,10 +73,10 @@ else
     cd "${INSTALL_DIR}"
 fi
 
-echo "[*] Building llama.cpp with CUDA compute architecture 8.6 (Ampere / RTX 3090 Ti)..."
+echo "[*] Building llama.cpp with CUDA compute architecture ${CUDA_ARCH}..."
 cmake -B build \
     -DGGML_CUDA=ON \
-    -DCMAKE_CUDA_ARCHITECTURES="86" \
+    -DCMAKE_CUDA_ARCHITECTURES="${CUDA_ARCH}" \
     -DCMAKE_CUDA_COMPILER="${CUDACXX:-/usr/local/cuda/bin/nvcc}" \
     -DGGML_CUDA_FA_ALL_QUANTS=ON
 

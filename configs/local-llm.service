@@ -1,30 +1,39 @@
-# configs/local-llm.service — TEMPLATE with machine-specific paths.
-# Before installing (scripts/service_manager.sh install), edit the three
-# absolute paths below to match your machine:
-#   WorkingDirectory -> this repository's location on your disk
-#   ExecStart binary -> your llama-server binary (scripts/install_llama_cpp.sh
-#                       symlinks it to ~/.local/bin/llama-server by default)
-#   --model          -> your GGUF file (scripts/download_models.sh downloads to
-#                       $LOCAL_LLM_MODEL_DIR, default ~/hdd/local-llm/downloads)
-# systemd user units do not source config.env, so paths must be literal here.
+# configs/local-llm.service — TEMPLATE for the systemd USER unit.
+#
+# Do NOT copy this file by hand: scripts/service_manager.sh install renders it
+# (substituting __REPO_ROOT__ and the LLM_* defaults below from your
+# config.env / configs/*.yaml) into ~/.config/systemd/user/. To install a
+# hand-rolled variant instead, replace every __PLACEHOLDER__ yourself.
+#
+# Design (G5, 2026-12-30): the unit execs scripts/start_server.sh instead of
+# llama-server directly, so the service uses the SAME config/registry/flag
+# logic as an interactive launch — no drift between the two. start_server.sh
+# is fully non-interactive when LLM_MODEL, LLM_VRAM, LLM_CTX and LLM_KV are
+# all set (the renderer guarantees that); any further LLM_* overrides
+# (LLM_NGL, LLM_SLOTS, LLM_MTP_*, ...) can be added as Environment= lines.
+#
+# The launcher runs llama-server in the FOREGROUND (piped to tee for the log),
+# which is exactly what Type=simple wants; systemd's default KillMode
+# (control-group) also terminates the piped children on stop.
 [Unit]
-Description=Local LLM Primary Inference Server (llama-server)
+Description=Local LLM Primary Inference Server (llama-server via scripts/start_server.sh)
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/masud/workspace/local-llm
-ExecStart=/home/masud/.local/bin/llama-server \
-    --model /home/masud/hdd/local-llm/downloads/qwen2.5-coder-32b-instruct-q4_k_m.gguf \
-    --alias qwen2.5-coder-32b-instruct,coder-primary \
-    --host 0.0.0.0 \
-    --port 8080 \
-    -ngl 99 \
-    -c 32768 \
-    -ctk q8_0 \
-    -ctv q8_0 \
-    -fa on \
-    --cache-prompt
+WorkingDirectory=__REPO_ROOT__
+# Model to serve: substring of a discovered GGUF name/alias/path, an exact
+# alias, or an absolute path (same resolution as the interactive menu).
+Environment=LLM_MODEL=__LLM_MODEL__
+# VRAM target in GB (>= vram.autofit_min_target_gb -> auto-fit; the launcher
+# waits for VRAM to free before launching, see settings.yaml vram waits).
+Environment=LLM_VRAM=__LLM_VRAM__
+# Context window in tokens.
+Environment=LLM_CTX=__LLM_CTX__
+# Speed mode: baseline|maxspeed|ngram (MTP modes need models shipping draft
+# weights; the launcher falls back with a note otherwise).
+Environment=LLM_KV=__LLM_KV__
+ExecStart=__REPO_ROOT__/scripts/start_server.sh
 Restart=on-failure
 RestartSec=5
 
