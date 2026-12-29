@@ -114,9 +114,12 @@ if [ ! -d "${MODEL_DIR}" ]; then
     echo "    Set LOCAL_LLM_MODEL_DIR (env or config.env) and retry." >&2
     exit 1
 fi
-MODEL_TSV="$(python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --tsv "${MODEL_DIR}")" || MODEL_TSV=""
+# MODEL_DIR + registry-declared search_dirs (configs/models.yaml) so models
+# on other disks (SSD/HDD) are discovered too — same roots as start_server.sh.
+mapfile -t MODEL_ROOTS < <(model_search_roots)
+MODEL_TSV="$(python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --tsv "${MODEL_ROOTS[@]}")" || MODEL_TSV=""
 if [ -z "${MODEL_TSV}" ]; then
-    echo "[!] No GGUF models discovered under ${MODEL_DIR}." >&2
+    echo "[!] No GGUF models discovered under ${MODEL_ROOTS[*]}." >&2
     exit 1
 fi
 
@@ -131,7 +134,7 @@ fi
 
 # ---- Resolve the selection into TSV rows ----
 resolve_spec() {
-    python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --resolve "$1" "${MODEL_DIR}"
+    python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --resolve "$1" "${MODEL_ROOTS[@]}"
 }
 
 SELECTED=()
@@ -143,7 +146,7 @@ if [ "${#SPECS[@]}" -gt 0 ]; then
 elif [ "${ALL}" = "1" ]; then
     while IFS= read -r row; do SELECTED+=("${row}"); done <<< "${MODEL_TSV}"
 elif [ -t 0 ]; then
-    python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --menu "${MODEL_DIR}"
+    python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --menu "${MODEL_ROOTS[@]}"
     echo ""
     read -rp "Models to benchmark: numbers (comma-separated), substrings, or 'a' for all [default: all]: " reply
     reply="${reply:-a}"

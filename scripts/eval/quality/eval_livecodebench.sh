@@ -21,7 +21,7 @@
 #   Any extra args are passed through to lcb_runner.runner.main.
 #
 # Env:
-#   LCB_PORT      server port              (default 8080)
+#   LCB_PORT      server port              (default: eval.port from settings.yaml)
 #   LCB_MODEL     served model alias       (default coder-primary)
 #   LCB_N         samples per problem      (default 1; pass@1 from a single
 #                 sample. Multi-sample pass@k needs enough server slots —
@@ -48,11 +48,17 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# Repo root: scripts/eval/quality -> repo. (repos/, .venv-lcb and benchmarks/
+# live at the repo root, NOT under scripts/ — the eval/ reorg kept ../../ here
+# by mistake; fixed 2026-12-30.)
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 LCB_REPO="${REPO_ROOT}/repos/LiveCodeBench"
 LCB_PY="${REPO_ROOT}/.venv-lcb/bin/python"
 
-PORT="${LCB_PORT:-8080}"
+# Eval defaults from configs/settings.yaml (eval: section); LCB_* overrides.
+eval "$(python3 "${SCRIPT_DIR}/../../yconf.py" shell settings)" || exit 1
+
+PORT="${LCB_PORT:-${YCONF_EVAL_PORT}}"
 MODEL="${LCB_MODEL:-coder-primary}"
 N="${LCB_N:-1}"
 TEMPERATURE="${LCB_TEMPERATURE:-0.2}"
@@ -111,7 +117,7 @@ fi
 
 # Cache-protection guard: LCB traffic evicts the live server's single
 # --cache-prompt slot (the agent's long-prefix cache). Require explicit ack.
-if [ "${PORT}" = "8080" ] && [ "${LCB_ACK_CACHE_EVICTION:-0}" != "1" ]; then
+if [ "${PORT}" = "${YCONF_SV_PORT}" ] && [ "${LCB_ACK_CACHE_EVICTION:-0}" != "1" ]; then
   echo "[!] Target :${PORT} is the live server; this run will evict its prompt cache." >&2
   if [ -t 0 ]; then
     read -rp "    Continue and evict the cache? [y/N] " _ack

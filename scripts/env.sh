@@ -36,6 +36,9 @@ BIN_DIR="${LOCAL_LLM_BIN_DIR:-${HOME}/.local/bin}"
 
 export PATH="${BIN_DIR}:${PATH}"
 
+# YAML config bridge (next to this file) — used by model_search_roots().
+YCONF_PY="${_ENV_SH_DIR}/yconf.py"
+
 # Prefer a local CUDA toolkit on PATH when present (reference machine had
 # /usr/local/cuda-11.8). Skipped silently when the directory does not exist.
 for _cuda_dir in "${LOCAL_LLM_CUDA_PATH:-}" /usr/local/cuda-11.8/bin /usr/local/cuda/bin; do
@@ -44,4 +47,35 @@ for _cuda_dir in "${LOCAL_LLM_CUDA_PATH:-}" /usr/local/cuda-11.8/bin /usr/local/
         break
     fi
 done
-unset _cuda_dir _ENV_SH_DIR
+unset _cuda_dir
+
+# Print GGUF discovery roots, one per line: MODEL_DIR plus every existing
+# registry-declared `search_dirs` entry (configs/models.yaml), deduplicated.
+# Missing directories are skipped with a warning on stderr. This is how a
+# model on a second disk (e.g. SSD for hot models, HDD for bulk) is found
+# without changing LOCAL_LLM_MODEL_DIR.
+# Usage:  mapfile -t MODEL_ROOTS < <(model_search_roots)
+model_search_roots() {
+    local _sd _seen _dup _r
+    _seen=("${MODEL_DIR}")
+    printf '%s\n' "${MODEL_DIR}"
+    command -v python3 >/dev/null 2>&1 || return 0
+    [ -f "${YCONF_PY}" ] || return 0
+    while IFS= read -r _sd; do
+        [ -n "${_sd}" ] || continue
+        if [ ! -d "${_sd}" ]; then
+            echo "[!] models.yaml search_dir does not exist (skipped): ${_sd}" >&2
+            continue
+        fi
+        _dup=0
+        for _r in "${_seen[@]}"; do
+            if [ "${_r}" = "${_sd}" ]; then _dup=1; break; fi
+        done
+        if [ "${_dup}" = "0" ]; then
+            _seen+=("${_sd}")
+            printf '%s\n' "${_sd}"
+        fi
+    done < <(python3 "${YCONF_PY}" search-dirs 2>/dev/null)
+}
+
+unset _ENV_SH_DIR

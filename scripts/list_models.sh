@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/list_models.sh
 # ==============================================================================
-# Lists the models discovered in MODEL_DIR (LOCAL_LLM_MODEL_DIR) using the same
+# Lists the models discovered in MODEL_DIR (LOCAL_LLM_MODEL_DIR) plus the
+# registry-declared search_dirs (configs/models.yaml), using the same
 # GGUF-header discovery as start_server.sh and benchmark.sh — no model load.
 #
 # Usage:
@@ -28,9 +29,11 @@ if [ ! -d "${MODEL_DIR}" ]; then
     exit 1
 fi
 
+mapfile -t MODEL_ROOTS < <(model_search_roots)
+
 case "${1:-}" in
-    --json) exec python3 "${SCRIPT_DIR}/gguf_info.py" --all "${MODEL_DIR}" ;;
-    --tsv)  exec python3 "${SCRIPT_DIR}/gguf_info.py" --all --tsv "${MODEL_DIR}" ;;
-    "")     exec python3 "${SCRIPT_DIR}/gguf_info.py" --all --menu "${MODEL_DIR}" ;;
+    --json) exec python3 "${SCRIPT_DIR}/gguf_info.py" --all "${MODEL_ROOTS[@]}" ;;
+    --tsv)  exec python3 "${SCRIPT_DIR}/gguf_info.py" --all --tsv "${MODEL_ROOTS[@]}" ;;
+    "")     exec python3 "${SCRIPT_DIR}/gguf_info.py" --all --menu "${MODEL_ROOTS[@]}" ;;
     *)      echo "Usage: $0 [--json|--tsv]" >&2; exit 2 ;;
 esac

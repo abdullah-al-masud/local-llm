@@ -10,13 +10,16 @@
 # configs/models.yaml and are read through scripts/yconf.py; the LLM_* env
 # vars below still override everything.
 #
-# Models are discovered at runtime from MODEL_DIR (LOCAL_LLM_MODEL_DIR) via
-# scripts/gguf_info.py, which reads GGUF headers only (arch, block count,
-# context capability, quant, size) — no model load, no hardcoded roster.
-# Split GGUF shards are grouped automatically. Interactive model + VRAM
-# (GPU-layer) selection; the model menu defaults to the largest file on disk
-# (best quantization of the discovered roster).
-# The VRAM prompt defaults to 24 GB (full card); LLM_VRAM overrides.
+# Models are discovered at runtime from MODEL_DIR (LOCAL_LLM_MODEL_DIR) plus
+# any `search_dirs:` declared in configs/models.yaml (per-model extra roots —
+# e.g. hot models on an SSD, bulk on an HDD) via scripts/gguf_info.py, which
+# reads GGUF headers only (arch, block count, context capability, quant, size)
+# — no model load, no hardcoded roster. Split GGUF shards are grouped
+# automatically. Interactive model + VRAM (GPU-layer) selection; the model menu
+# defaults to the largest file on disk (best quantization of the discovered
+# roster). Server aliases come from the registry (`alias:` field) too.
+# The VRAM prompt defaults to the registry's per-model `vram_target_gb`
+# (settings.yaml vram.default_target_gb as fallback); LLM_VRAM overrides.
 #
 # Speed modes are gated by a capability probe (gguf_info.py --caps scans the
 # GGUF tensor directories for MTP/nextn draft weights — not a filename
@@ -41,9 +44,11 @@
 #                                  the same model, the largest file wins.
 #   LLM_VRAM=22                     target VRAM GB (skip prompt)
 #   LLM_NGL=auto                    use llama.cpp auto-fit regardless of target
-#   LLM_KV=baseline|maxspeed|ngram  Speed mode (default maxspeed; MTP modes
-#                                  need detected MTP draft weights, ngram works
-#                                  with any model)
+#   LLM_KV=baseline|maxspeed|ngram  Speed mode (default: the model's registry
+#                                  `default_speed` from configs/models.yaml,
+#                                  else settings.yaml defaults.speed_mode; MTP
+#                                  modes need detected MTP draft weights, ngram
+#                                  works with any model)
 #   LLM_CTX=320k|512k|524288       context window: raw token count or shorthand
 #                                  (any Nk/Nm, e.g. 100k, 320k, 1m). Skips the
 #                                  interactive prompt (default depends on model).
@@ -81,7 +86,7 @@ HOST="${YCONF_SV_HOST}"
 
 DRY="${LLM_DRY_RUN:-0}"
 
-# ---- 0. Discover models in MODEL_DIR (GGUF headers only; no model load) ----
+# ---- 0. Discover models: MODEL_DIR + registry search_dirs -------------------
 # (python3 availability was already validated when loading the YAML config.)
 if [ ! -d "${MODEL_DIR}" ]; then
     echo "[!] MODEL_DIR does not exist: ${MODEL_DIR}" >&2
@@ -89,9 +94,27 @@ if [ ! -d "${MODEL_DIR}" ]; then
     exit 1
 fi
 
-MODEL_TSV="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --tsv "${MODEL_DIR}")" || MODEL_TSV=""
+# Extra model roots declared per-model in configs/models.yaml (`search_dirs:`)
+# — lets hot models live on an SSD and bulk models on an HDD. Missing dirs are
+# skipped with a warning; duplicates of MODEL_DIR are collapsed.
+MODEL_ROOTS=("${MODEL_DIR}")
+while IFS= read -r _sd; do
+    [ -n "${_sd}" ] || continue
+    if [ ! -d "${_sd}" ]; then
+        echo "[!] models.yaml search_dir does not exist (skipped): ${_sd}" >&2
+        continue
+    fi
+    _dup=0
+    for _r in "${MODEL_ROOTS[@]}"; do
+        if [ "${_r}" = "${_sd}" ]; then _dup=1; break; fi
+    done
+    if [ "${_dup}" = "0" ]; then MODEL_ROOTS+=("${_sd}"); fi
+done < <(python3 "${SCRIPT_DIR}/yconf.py" search-dirs)
+unset _sd _dup _r
+
+MODEL_TSV="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --tsv "${MODEL_ROOTS[@]}")" || MODEL_TSV=""
 if [ -z "${MODEL_TSV}" ]; then
-    echo "[!] No GGUF models discovered under ${MODEL_DIR}." >&2
+    echo "[!] No GGUF models discovered under ${MODEL_ROOTS[*]}." >&2
     echo "    Run ./scripts/download_models.sh or set LOCAL_LLM_MODEL_DIR." >&2
     exit 1
 fi
@@ -154,7 +177,7 @@ resolve_speed_profile baseline
 echo "================================================================="
 echo "Local LLM Inference Server (Port: ${PORT})"
 echo "================================================================="
-echo "Models discovered in ${MODEL_DIR}:"
+echo "Models discovered in ${MODEL_ROOTS[*]}:"
 _i=0
 for _p in "${MODEL_PATHS[@]}"; do
     printf "  %d) %s" "$((_i + 1))" "${MODEL_DISPLAY[$_i]}"
@@ -178,7 +201,7 @@ fi
 
 # Resolution (number / substring / file path; largest file wins between quants
 # of the same model). On failure gguf_info.py prints the menu to stderr.
-MODEL_ROW="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --resolve "${model_choice}" "${MODEL_DIR}")" || exit 1
+MODEL_ROW="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --resolve "${model_choice}" "${MODEL_ROOTS[@]}")" || exit 1
 IFS=$'\034' read -r ACTIVE_MODEL MODEL_NAME MODEL_ARCH MODEL_QUANT \
     MODEL_SIZE_GB MODEL_LAYERS MODEL_CTX MODEL_ALIAS <<< "${MODEL_ROW//$'\t'/$'\034'}"
 
@@ -204,12 +227,20 @@ fi
 
 # ---- Model registry lookup (configs/models.yaml via yconf.py) ----
 # Replaces the old name-based family heuristics: the registry entry matching
-# path/name/alias supplies default_ctx, vision shared-dir search, and DFlash
-# attachment. Unregistered models fall back to the registry defaults below.
+# path/name/alias supplies default_ctx, default_speed, vram_target_gb, vision
+# shared-dir search, DFlash attachment, and the eval tokenizer. Unregistered
+# models fall back to the registry defaults below + settings.yaml.
 eval "$(python3 "${SCRIPT_DIR}/yconf.py" model-config \
     --path "${ACTIVE_MODEL}" --name "${MODEL_NAME}" --alias "${MODEL_ALIAS}")" || exit 1
 if [ -n "${YCONF_MC_ID}" ]; then
-    echo "[*] Model registry entry: ${YCONF_MC_ID} (ctx default ${YCONF_MC_CTX_DEFAULT}, shared-mmproj ${YCONF_MC_VISION_SHARED}, dflash ${YCONF_MC_DFLASH})"
+    echo "[*] Model registry entry: ${YCONF_MC_ID} (ctx default ${YCONF_MC_CTX_DEFAULT}, speed default ${YCONF_MC_SPEED_MODE:-<settings>}, VRAM target ${YCONF_MC_VRAM_TARGET_GB:-<settings>} GB, shared-mmproj ${YCONF_MC_VISION_SHARED}, dflash ${YCONF_MC_DFLASH})"
+fi
+
+# Registry per-model speed default (models.yaml `default_speed:`) — applies
+# when LLM_KV is unset. MTP profiles still require detected MTP draft weights
+# (capability probe below); non-MTP models fall back to baseline with a note.
+if [ -z "${LLM_KV:-}" ] && [ -n "${YCONF_MC_SPEED_MODE}" ]; then
+    KV_MODE="${YCONF_MC_SPEED_MODE}"
 fi
 
 # Capability probe (authoritative): scan the GGUF tensor directories for
@@ -246,7 +277,11 @@ if [ -z "${MMPROJ}" ] && [ "${LLM_VISION:-${YCONF_VISION_ENABLED_BY_DEFAULT}}" =
     if [ "${YCONF_MC_VISION_SHARED}" = "1" ]; then
         _projector_dirs+=("${MODEL_DIR}")
     fi
-    read -ra _mmproj_prefs <<< "${YCONF_VISION_MMPROJ_PREFS}"
+    _prefs_src="${YCONF_VISION_MMPROJ_PREFS}"
+    if [ -n "${YCONF_MC_MMPROJ_PREFS}" ]; then
+        _prefs_src="${YCONF_MC_MMPROJ_PREFS}"   # per-model override (models.yaml)
+    fi
+    read -ra _mmproj_prefs <<< "${_prefs_src}"
     for _d in "${_projector_dirs[@]}"; do
         for _pref in "${_mmproj_prefs[@]}"; do
             if [ -f "${_d}/${_pref}" ]; then MMPROJ="${_d}/${_pref}"; break 2; fi
@@ -359,8 +394,15 @@ if [ "${HAS_MTP}" = "1" ]; then
         echo "  3) ngram     ($(python3 "${SCRIPT_DIR}/yconf.py" get speed_profiles.ngram.description))"
         echo "  *maxspeed MTP draft ctx caps at 128k (F-002 patch); deeper sessions"
         echo "    automatically continue at baseline speed — no OOM, no dead request."
-        read -rp "Speed mode [1-3, default: 2]: " speed_choice
-        speed_choice="${speed_choice:-2}"
+        # Menu default follows the registry's default_speed for this model
+        # (models.yaml), falling back to maxspeed for MTP-capable models.
+        _menu_default=2
+        case "${KV_MODE}" in
+            baseline) _menu_default=1 ;;
+            ngram)    _menu_default=3 ;;
+        esac
+        read -rp "Speed mode [1-3, default: ${_menu_default}]: " speed_choice
+        speed_choice="${speed_choice:-${_menu_default}}"
         case "${speed_choice}" in
             1) KV_MODE="baseline" ;;
             3) KV_MODE="ngram" ;;
@@ -384,9 +426,10 @@ if [ "${HAS_MTP}" = "1" ]; then
             echo "[*]   (F-002 patch guard) — or pick mode 1 for q8_0/no speculation."
             ;;
     esac
-elif [ -n "${LLM_KV:-}" ]; then
-    # Non-MTP model with LLM_KV set: ngram is universally supported; MTP modes
-    # are not — say so instead of silently ignoring the request.
+elif [ -n "${LLM_KV:-}" ] || [ -n "${YCONF_MC_SPEED_MODE}" ]; then
+    # Non-MTP model with an explicit request (LLM_KV or registry
+    # default_speed): ngram is universally supported; MTP modes are
+    # not — say so instead of silently ignoring the request.
     case "${KV_MODE}" in
         ngram)
             resolve_speed_profile ngram
@@ -439,8 +482,10 @@ echo ""
 echo "-----------------------------------------------------------------"
 echo "GPU Memory Status: ${FREE_VRAM_GB} GB currently free on ${YCONF_VRAM_GPU_LABEL}"
 echo "-----------------------------------------------------------------"
-# Default target from settings.yaml (vram.default_target_gb); LLM_VRAM/prompt override.
-DEFAULT_VRAM_GB="${YCONF_VRAM_DEFAULT_TARGET_GB}"
+# Default target: registry per-model vram_target_gb (models.yaml — model-
+# dependent), else settings.yaml vram.default_target_gb (machine fallback);
+# LLM_VRAM/prompt override.
+DEFAULT_VRAM_GB="${YCONF_MC_VRAM_TARGET_GB:-${YCONF_VRAM_DEFAULT_TARGET_GB}}"
 echo "How much GPU VRAM (in GB) would you like to allocate to this LLM?"
 echo "  - Enter '0' for CPU-only (0 GB VRAM, 100% in System RAM)"
 echo "  - Enter a number of GB (e.g. 8, 10, 12, 16, 22, ${DEFAULT_VRAM_GB})"

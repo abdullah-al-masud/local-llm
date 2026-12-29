@@ -29,7 +29,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/../../env.sh"
 
-URL="${BENCH_URL:-http://127.0.0.1:8080}"
+# Bench defaults from configs/settings.yaml (bench: section); BENCH_* overrides.
+eval "$(python3 "${SCRIPT_DIR}/../../yconf.py" shell settings)" || exit 1
+
+URL="${BENCH_URL:-http://127.0.0.1:${YCONF_BENCH_PORT}}"
 
 case "${1:-}" in
     compare) shift; exec python3 "${SCRIPT_DIR}/bench_llm.py" --compare "$@" ;;
@@ -49,7 +52,7 @@ fi
 
 # Cache-protection guard: benchmark traffic evicts the live server's single
 # --cache-prompt slot (the agent's long-prefix cache). Require explicit ack.
-if [ "${URL}" = "http://127.0.0.1:8080" ] && [ "${BENCH_ACK_CACHE_EVICTION:-0}" != "1" ]; then
+if [ "${URL}" = "http://127.0.0.1:${YCONF_SV_PORT}" ] && [ "${BENCH_ACK_CACHE_EVICTION:-0}" != "1" ]; then
     echo "[!] ${URL} is the live server; this run will evict its prompt cache."
     if [ -t 0 ]; then
         read -rp "    Continue and evict the cache? [y/N] " _ack
@@ -63,10 +66,12 @@ if [ "${URL}" = "http://127.0.0.1:8080" ] && [ "${BENCH_ACK_CACHE_EVICTION:-0}" 
     fi
 fi
 
-# Resolve BENCH_MODEL through the shared discovery (number / substring / path).
-# Falls back to using the value verbatim (exact alias or server-side model name).
+# Resolve BENCH_MODEL through the shared discovery (number / substring / path)
+# across MODEL_DIR + registry search_dirs. Falls back to using the value
+# verbatim (exact alias or server-side model name).
 MODEL_SPEC="${BENCH_MODEL:-qwen4-35b-a3b}"
-MODEL_ROW="$(python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --resolve "${MODEL_SPEC}" "${MODEL_DIR}" 2>/dev/null || true)"
+mapfile -t MODEL_ROOTS < <(model_search_roots)
+MODEL_ROW="$(python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --resolve "${MODEL_SPEC}" "${MODEL_ROOTS[@]}" 2>/dev/null || true)"
 if [ -n "${MODEL_ROW}" ]; then
     # TSV column 8 is the alias list; the server registers "<alias>,coder-primary",
     # so target the base alias (before the first comma).

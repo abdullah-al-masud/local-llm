@@ -24,8 +24,10 @@
 #   EVAL_PORT     server port            (default: eval.port from settings.yaml)
 #   EVAL_MODEL    served model name      (default coder-primary; any string —
 #                 the server ignores it, it's just a result tag)
-#   EVAL_TOKENIZER  local tokenizer dir (default: MODEL_DIR/tokenizers/
-#                 Qwen4-35B-A3B/tokenizer-compat; auto-downloaded if missing)
+#   EVAL_TOKENIZER  local tokenizer dir (default: the models.yaml registry
+#                 `tokenizer:` pairing for the SERVED model, resolved from
+#                 /v1/models; auto-downloaded from its HF repo if missing.
+#                 No pairing + no env -> loud failure, no silent default)
 #   EVAL_CONCURRENCY  parallel requests  (default: eval.concurrency)
 #   EVAL_TIMEOUT  per-request timeout s  (default: eval.timeout)
 #   EVAL_MAX_LENGTH  harness context assumption (default: eval.max_length;
@@ -59,7 +61,6 @@ eval "$(python3 "${SCRIPT_DIR}/../../yconf.py" shell settings)" || exit 1
 
 PORT="${EVAL_PORT:-${YCONF_EVAL_PORT}}"
 MODEL="${EVAL_MODEL:-coder-primary}"
-TOKENIZER="${EVAL_TOKENIZER:-${MODEL_DIR}/tokenizers/Qwen4-35B-A3B/tokenizer-compat}"
 CONCURRENCY="${EVAL_CONCURRENCY:-${YCONF_EVAL_CONCURRENCY}}"
 TIMEOUT="${EVAL_TIMEOUT:-${YCONF_EVAL_TIMEOUT}}"
 MAX_LENGTH="${EVAL_MAX_LENGTH:-${YCONF_EVAL_MAX_LENGTH}}"
@@ -150,6 +151,16 @@ if ! curl -s -m 5 "http://127.0.0.1:${PORT}/v1/models" | grep -q '"models"'; the
   exit 1
 fi
 
+# Served model identity — drives registry tokenizer lookup. The GGUF path is
+# the reliable key (the server alias may be a machine-wide suffix like
+# 'coder-primary' that matches no registry entry); alias/name are fallbacks.
+SERVED_PATH="$(curl -s -m 5 "http://127.0.0.1:${PORT}/props" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin).get("model_path",""))' \
+  2>/dev/null || true)"
+SERVED_ALIAS="$(curl -s -m 5 "http://127.0.0.1:${PORT}/v1/models" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' \
+  2>/dev/null || true)"
+
 # Cache-protection guard: eval traffic (raw completion prompts, concurrency
 # ${CONCURRENCY}) evicts the live server's single --cache-prompt slot.
 if [ "${PORT}" = "${YCONF_SV_PORT}" ] && [ "${EVAL_ACK_CACHE_EVICTION:-0}" != "1" ]; then
@@ -166,12 +177,55 @@ if [ "${PORT}" = "${YCONF_SV_PORT}" ] && [ "${EVAL_ACK_CACHE_EVICTION:-0}" != "1
   fi
 fi
 
-if [[ ! -d "${TOKENIZER}" ]]; then
-  echo "Tokenizer dir missing: ${TOKENIZER}"
-  echo "Downloading tokenizer-compat files from Qwen/Qwen4-35B-A3B ..."
-  hf download Qwen/Qwen4-35B-A3B --include 'tokenizer-compat/*' \
-    --local-dir "${MODEL_DIR}/tokenizers/Qwen4-35B-A3B"
-fi
+# --- Tokenizer resolution (G1) ------------------------------------------------
+# Order: EVAL_TOKENIZER env -> models.yaml registry pairing for the SERVED
+# model -> fail loudly. The old hardcoded Qwen4 default silently tokenized
+# other models' outputs with the wrong vocabulary; now a model with no
+# registry `tokenizer:` entry and no EVAL_TOKENIZER aborts with instructions.
+resolve_tokenizer() {
+  if [[ -n "${EVAL_TOKENIZER:-}" ]]; then
+    if [[ ! -d "${EVAL_TOKENIZER}" ]]; then
+      echo "ERROR: EVAL_TOKENIZER=${EVAL_TOKENIZER} is not a directory." >&2
+      return 1
+    fi
+    printf '%s' "${EVAL_TOKENIZER}"
+    return 0
+  fi
+
+  local tok repo include local_dir
+  tok="$(python3 "${SCRIPT_DIR}/../../yconf.py" tokenizer-for \
+    --path "${SERVED_PATH}" --alias "${SERVED_ALIAS:-${MODEL}}")" || true
+  IFS=$'\t' read -r repo include local_dir <<< "${tok}"
+
+  if [[ -z "${local_dir}" ]]; then
+    echo "ERROR: no eval tokenizer pairing for served model" >&2
+    echo "       (path='${SERVED_PATH}', alias='${SERVED_ALIAS:-${MODEL}}')." >&2
+    echo "       Add a 'tokenizer:' block (repo/include/local) to its models.yaml" >&2
+    echo "       registry entry, or set EVAL_TOKENIZER=/path/to/tokenizer/dir." >&2
+    return 1
+  fi
+
+  local_dir="${MODEL_DIR}/${local_dir}"
+  if [[ -d "${local_dir}" ]]; then
+    printf '%s' "${local_dir}"
+    return 0
+  fi
+
+  # Missing locally: auto-download from the registry's HF repo when possible.
+  if [[ -n "${repo}" && -n "${include}" ]]; then
+    echo "[*] Tokenizer dir missing: ${local_dir}"
+    echo "    Downloading '${include}' from ${repo} ..."
+    hf download "${repo}" --include "${include}" --local-dir "${local_dir}" || return 1
+    printf '%s' "${local_dir}"
+    return 0
+  fi
+
+  echo "ERROR: tokenizer dir ${local_dir} is missing and the registry entry" >&2
+  echo "       for '${SERVED_ALIAS:-${MODEL}}' has no repo/include to download it from." >&2
+  return 1
+}
+
+TOKENIZER="$(resolve_tokenizer)" || exit 1
 
 # humaneval* executes generated code: task yaml marks unsafe_code (harness
 # flag) AND the code_eval metric requires HF_ALLOW_CODE_EVAL=1 (its own gate).

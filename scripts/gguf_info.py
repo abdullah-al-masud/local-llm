@@ -12,9 +12,9 @@ Python 3.8+, stdlib only.
 
 Usage:
   python3 scripts/gguf_info.py FILE.gguf [FILE2 ...]     # JSON object per file
-  python3 scripts/gguf_info.py --all MODEL_DIR           # grouped JSON list
-  python3 scripts/gguf_info.py --all --tsv MODEL_DIR     # TSV rows for bash
-  python3 scripts/gguf_info.py --all --tsv --row N DIR   # single row (1-based)
+  python3 scripts/gguf_info.py --all MODEL_DIR [DIR2...]  # grouped JSON list
+  python3 scripts/gguf_info.py --all --tsv DIR [DIR2...]  # TSV rows for bash
+  python3 scripts/gguf_info.py --all --tsv --row N DIR    # single row (1-based)
   python3 scripts/gguf_info.py --caps FILE.gguf          # capability tokens
                                                          # ('mtp' = ships MTP
                                                          #  draft weights)
@@ -22,6 +22,15 @@ Usage:
 TSV columns: path, display_name, arch, quant, size_gb, layers, ctx, alias
 (empty string where metadata is unavailable; split GGUFs are grouped and the
 first shard is used as the loadable entry point).
+
+Multiple directories are scanned and merged (deduplicated by path) so models
+can live on different disks — scripts/start_server.sh passes MODEL_DIR plus
+the registry-declared `search_dirs` from configs/models.yaml.
+
+Aliases come from the models.yaml registry (`alias:` field of the matching
+entry) when PyYAML + the config are available — the single source of truth
+that replaced the old hardcoded roster. Without them, alias_for()'s built-in
+fallbacks (filename stem + three historical aliases) apply.
 """
 import argparse
 import json
@@ -205,13 +214,14 @@ def detect_caps(path):
     return sorted(caps)
 
 
-def alias_for(basename):
-    """Server alias for a model file.
+def alias_for_basename(basename):
+    """Built-in fallback alias when the registry is unavailable or unmatched.
 
     Keeps the historical aliases used by docs/benchmarks for the reference
     roster; anything else gets the lowercased filename stem (shard suffix
-    stripped, spaces -> dashes). Single source of truth shared by
-    start_server.sh and benchmark.sh via the TSV output.
+    stripped, spaces -> dashes). The models.yaml registry (`alias:` field) is
+    the single source of truth — see alias_for(); these three entries only
+    cover environments without PyYAML or models absent from the registry.
     """
     lf = basename.lower()
     if "qwen4-35b-a3b" in lf:
@@ -224,6 +234,49 @@ def alias_for(basename):
     if stem.lower().endswith(".gguf"):
         stem = stem[:-5]
     return re.sub(r"\s+", "-", stem).lower()
+
+
+# Registry-backed alias resolution (configs/models.yaml via scripts/yconf.py).
+# Loaded lazily and cached; degrades to the built-in fallbacks when PyYAML or
+# the config files are unavailable, so discovery never fails on config issues.
+_YCONF = None
+_REGISTRY = None
+_REGISTRY_TRIED = False
+
+
+def _load_registry():
+    global _YCONF, _REGISTRY, _REGISTRY_TRIED
+    if not _REGISTRY_TRIED:
+        _REGISTRY_TRIED = True
+        try:
+            scripts_dir = os.path.dirname(os.path.abspath(__file__))
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import yconf  # noqa: PLC0415 — optional dependency by design
+            _YCONF = yconf
+            _REGISTRY = yconf.load_models()
+        except Exception:
+            _YCONF, _REGISTRY = None, None
+    return _YCONF, _REGISTRY
+
+
+def alias_for(path, name=""):
+    """Server alias for a model file: registry first, built-ins as fallback.
+
+    The models.yaml registry entry matching path/name (same matcher the
+    launcher uses) supplies `alias:` — the single source of truth that
+    replaced the hardcoded roster. Unregistered files, entries without an
+    alias, or environments without PyYAML fall back to alias_for_basename().
+    """
+    yconf, cfg = _load_registry()
+    if yconf is not None and cfg is not None:
+        try:
+            entry = yconf.match_model(cfg, path, name, "")
+            if entry is not None and entry.get("alias"):
+                return str(entry["alias"])
+        except Exception:
+            pass  # degrade to built-in fallbacks, never fail discovery
+    return alias_for_basename(os.path.basename(path))
 
 
 def _int_or_none(kv, *keys):
@@ -275,7 +328,7 @@ def model_info(path):
         "ctx_len": _int_or_none(kv, "%s.context_length" % arch,
                                 "llama.context_length", "context_length"),
         "bytes": os.path.getsize(path),
-        "alias": alias_for(os.path.basename(path)),
+        "alias": alias_for(path, name),
     }
 
 
@@ -339,13 +392,31 @@ def scan_dir(root, depth=3):
     return entries
 
 
+def scan_dirs(roots, depth=3):
+    """Discover models across several roots, merged and deduplicated by path.
+
+    scripts/start_server.sh / list_models.sh / benchmark scripts pass MODEL_DIR
+    plus the registry-declared `search_dirs` (configs/models.yaml) so models
+    can live on different disks (SSD for hot models, HDD for bulk).
+    """
+    seen = {}
+    for root in roots:
+        for entry in scan_dir(root, depth=depth):
+            key = os.path.abspath(entry["path"])
+            if key not in seen:
+                seen[key] = entry
+    out = sorted(seen.values(), key=lambda e: e["name"].lower())
+    return out
+
+
 def _info_safe(path):
     try:
         return model_info(path)
     except Exception as exc:  # degrade gracefully; still list the file
+        name = SHARD_RE.sub("", os.path.basename(path))
         return {
             "path": path,
-            "name": SHARD_RE.sub("", os.path.basename(path)),
+            "name": name,
             "arch": "?",
             "quant": None,
             "file_type": None,
@@ -353,7 +424,7 @@ def _info_safe(path):
             "layers": None,
             "ctx_len": None,
             "bytes": os.path.getsize(path) if os.path.exists(path) else 0,
-            "alias": alias_for(os.path.basename(path)),
+            "alias": alias_for(path, name),
             "warning": str(exc),
         }
 
@@ -459,29 +530,31 @@ def main():
     args = ap.parse_args()
 
     if args.all:
-        if len(args.files) != 1:
-            ap.error("--all requires exactly one directory argument")
-        root = args.files[0]
-        if not os.path.isdir(root):
-            print("[!] not a directory: %s" % root, file=sys.stderr)
-            return 1
-        entries = scan_dir(root, depth=args.depth)
+        if len(args.files) < 1:
+            ap.error("--all requires at least one directory argument")
+        for root in args.files:
+            if not os.path.isdir(root):
+                print("[!] not a directory: %s" % root, file=sys.stderr)
+                return 1
+        entries = scan_dirs(args.files, depth=args.depth)
         if not entries:
-            print("[!] no .gguf files found under %s" % root, file=sys.stderr)
+            print("[!] no .gguf files found under %s"
+                  % " ".join(args.files), file=sys.stderr)
             return 1
         if args.resolve is not None:
             try:
                 chosen = resolve_selection(args.resolve, entries)
             except ValueError as exc:
                 print("[!] %s" % exc, file=sys.stderr)
-                print("[!] Available models in %s:" % root, file=sys.stderr)
+                print("[!] Available models in %s:"
+                      % " ".join(args.files), file=sys.stderr)
                 for i, e in enumerate(entries, 1):
                     print(_menu_line(i, e), file=sys.stderr)
                 return 1
             print(_tsv_row(chosen))
             return 0
         if args.menu:
-            print("Models discovered in %s:" % root)
+            print("Models discovered in %s:" % " ".join(args.files))
             for i, e in enumerate(entries, 1):
                 print(_menu_line(i, e))
             return 0

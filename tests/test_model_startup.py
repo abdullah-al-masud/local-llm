@@ -47,6 +47,47 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(entry["shard_count"], 2)
                 self.assertEqual(entry["bytes"], sum(p.stat().st_size for p in Path(entry["path"]).parent.glob("model-*.gguf")))
 
+    def test_scan_dirs_merges_roots_and_dedupes(self):
+        # Per-model search_dirs (models.yaml): models on different disks are
+        # discovered together; overlapping roots must not double-list.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ssd, hdd = root / "ssd", root / "hdd"
+            write_gguf(ssd / "hot.gguf", name="Hot model")
+            write_gguf(hdd / "bulk.gguf", name="Bulk model")
+            entries = gguf_info.scan_dirs([str(ssd), str(hdd), str(ssd)])
+            self.assertEqual(sorted(e["name"] for e in entries),
+                             ["Bulk model", "Hot model"])
+
+
+class RegistryAliasTests(unittest.TestCase):
+    # G2: server aliases come from the models.yaml registry (single source of
+    # truth), with alias_for_basename() fallbacks when the registry is absent.
+    def test_registry_alias_wins_for_registered_model(self):
+        self.assertEqual(
+            gguf_info.alias_for(
+                "/hdd/downloads/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+                "Qwen4-35B-A3B"),
+            "qwen4-35b-a3b,qwen4")
+
+    def test_historical_aliases_survive_reorg(self):
+        # Saved benchmark tags use these; the registry must keep serving them.
+        self.assertEqual(
+            gguf_info.alias_for(
+                "/x/DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf",
+                "DeepSeek-R1-Distill-Qwen-32B"),
+            "deepseek-r1-distill-qwen-32b")
+        self.assertEqual(
+            gguf_info.alias_for(
+                "/x/qwen2.5-coder-1.5b-instruct-q8_0.gguf",
+                "Qwen2.5-Coder-1.5B-Instruct"),
+            "qwen2.5-coder-1.5b-instruct-q8_0")
+
+    def test_unregistered_model_falls_back_to_filename_stem(self):
+        self.assertEqual(
+            gguf_info.alias_for("/x/My-Odd-Model-Q8_0.gguf", "My Odd Model"),
+            "my-odd-model-q8_0")
+
 
 class LauncherTests(unittest.TestCase):
     def setUp(self):

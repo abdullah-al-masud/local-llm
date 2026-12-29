@@ -1,30 +1,88 @@
 # configs/models.yaml
 # ==============================================================================
-# Model registry: behaviour profiles + download recipes, in one place.
+# Model registry: per-model behaviour, eval pairings, and download recipes.
 # Read through scripts/yconf.py:
 #
 #   python3 scripts/yconf.py model-config --path P --name N --alias A
+#   python3 scripts/yconf.py search-dirs                # extra model roots
+#   python3 scripts/yconf.py models-list                # id/match/alias table
 #   python3 scripts/yconf.py download-menu
 #   python3 scripts/yconf.py download-files --id <id>
 #
-# TWO SECTIONS, TWO JOBS:
+# ORGANISATION PRINCIPLE (2026-12-30):
+#   models.yaml = MODEL-DEPENDENT parameters (things that plausibly differ
+#                 per model: context window, speed-mode default, VRAM target,
+#                 vision/projector behaviour, DFlash drafts, eval tokenizer,
+#                 server alias, on-disk locations).
+#   settings.yaml = MODEL-INDEPENDENT policy (server host/port, speed-profile
+#                 definitions, VRAM mechanics, vision conventions, bench/eval
+#                 defaults) + the FALLBACKS used when a model has no registry
+#                 entry or an entry omits a field.
+#   Resolution chain for per-model fields:
+#     registry entry -> models.yaml `defaults:` -> settings.yaml -> script.
+#   Machine-specific values (your SSD paths) go in the OPTIONAL fields below,
+#   never in settings.yaml.
 #
-#   models:    per-model LOADING behaviour. Scripts match a discovered GGUF
-#              (path + display name + alias, case-insensitive substring)
+# THREE SECTIONS:
+#
+#   defaults:  fallback values for models with no (or partial) registry entry.
+#
+#   models:    per-model LOADING/eval behaviour. Scripts match a discovered
+#              GGUF (path + display name + alias, case-insensitive substring)
 #              against `match`; the first matching entry wins. Models with no
-#              entry fall back to `defaults` below + settings.yaml — discovery
-#              and launching keep working for any GGUF, registered or not.
+#              entry fall back to `defaults` + settings.yaml — discovery and
+#              launching keep working for any GGUF, registered or not.
 #
 #   downloads: fetch recipes for scripts/download_models.sh. Each entry lists
 #              the HF repo + files (shards and companions). Bundles reference
-#              other ids via `includes`.
+#              other ids via `includes`. Optional `dest_dir` sends a recipe
+#              somewhere other than MODEL_DIR (e.g. an SSD for hot models).
+#
+# PER-MODEL FIELDS (all optional; sensible fallbacks apply when omitted):
+#
+#   id               unique registry name; also usable as LLM_MODEL= selector
+#                    (the first alias should contain it so discovery resolves).
+#   match            case-insensitive substrings matched against path /
+#                    display name / alias of a discovered GGUF.
+#   alias            server --alias base list (comma-separated). Replaces the
+#                    hardcoded roster that used to live in gguf_info.py;
+#                    unregistered files fall back to the filename stem. Keep
+#                    historical aliases so saved benchmark tags stay comparable.
+#   default_ctx      context-window default (tokens) when LLM_CTX is unset.
+#   ctx_note         shown at the interactive ctx prompt (informational).
+#   default_speed    default speed profile (baseline|maxspeed|ngram — must be
+#                    a profile in settings.yaml). MTP profiles still require
+#                    detected MTP draft weights; non-MTP models fall back.
+#   vram_target_gb   default VRAM target (GB) when LLM_VRAM is unset.
+#                    >= settings.yaml vram.autofit_min_target_gb -> auto-fit;
+#                    smaller -> pinned hybrid layer calc; <= cpu-only max ->
+#                    CPU-only. Tune per card; reference machine: 24 GB.
+#   vision_shared_dir  also search the MODEL_DIR root for mmproj-*.gguf.
+#   mmproj_prefs     per-model projector preference order (overrides the
+#                    global vision.mmproj_prefs from settings.yaml).
+#   dflash           auto-attach dflash-*.gguf draft models when found.
+#   dflash_hint      download instruction shown when the draft is missing.
+#   tokenizer        eval tokenizer pairing for scripts/eval/quality/*:
+#                      repo:    HF repo id to download from (if missing)
+#                      include: hf download --include pattern
+#                      local:   directory under MODEL_DIR that holds the files
+#                    EVAL_TOKENIZER env still overrides everything; a model
+#                    with no registry tokenizer and no EVAL_TOKENIZER fails
+#                    loudly instead of silently using the wrong tokenizer.
+#   search_dirs      EXTRA directories to scan for this model's GGUFs
+#                    (absolute or ~ paths). Lets you keep hot models on an SSD
+#                    and bulk models on an HDD: discovery (start_server.sh,
+#                    list_models.sh, benchmark scripts) scans MODEL_DIR plus
+#                    every declared search_dir. MACHINE-LOCAL — leave unset
+#                    on other machines or point them at your own layout.
 #
 # ADDING A NEW MODEL:
-#   1. Append a `downloads:` entry (repo + exact file paths in the repo).
-#   2. Optionally append a `models:` entry if it needs non-default behaviour
-#      (custom default ctx, vision shared-dir search, DFlash speculation).
+#   1. Append a `downloads:` entry (repo + exact file paths in the repo;
+#      optional `dest_dir` for a non-MODEL_DIR location).
+#   2. Append a `models:` entry if it needs non-default behaviour (alias,
+#      ctx, speed default, VRAM target, vision/DFlash, tokenizer, search_dirs).
 #   3. ./scripts/download_models.sh  -> pick the new menu entry.
-#   Nothing else to touch: start_server.sh / benchmark_all.sh discover the
+#   Nothing else to touch: start_server.sh / benchmark scripts discover the
 #   files from disk and apply this registry automatically.
 # ==============================================================================
 
@@ -33,28 +91,82 @@ defaults:
   # Policy (2026-12-29): 256k for every model, regardless of offload mode.
   ctx_tokens: 262144
   # Whether to also search the MODEL_DIR root for mmproj-*.gguf companions.
-  # false = only the model's own directory is searched (current behaviour for
-  # non-Qwen4 models).
+  # false = only the model's own directory is searched.
   vision_shared_dir: false
   # Attach dflash-*.gguf draft models automatically when found.
   dflash: false
+  # default_speed / vram_target_gb deliberately have NO registry-wide
+  # fallback here: unregistered models fall through to settings.yaml
+  # (defaults.speed_mode, vram.default_target_gb), which is machine policy.
 
 models:
   - id: "qwen4-35b-a3b"
     # Case-insensitive substrings matched against path / display name / alias.
     match: ["qwen4", "35b-a3b"]
+    # Historical server aliases (keep: saved benchmark tags use these).
+    alias: "qwen4-35b-a3b,qwen4"
     # Machine-fit default (capability is 1M; 256k keeps KV sane on 24 GB).
     default_ctx: 262144
     ctx_note: "256k measured ~23.7 GB total with MTP+vision; beyond that use partial offload."
+    # MTP-capable (tensor-probed): default to the maxspeed profile.
+    default_speed: "maxspeed"
+    # Measured fit on the reference 24 GB card (>= autofit_min -> auto-fit).
+    vram_target_gb: 24
     # Search the MODEL_DIR root for the shared mmproj-F16.gguf projector too.
     vision_shared_dir: true
+    # Eval tokenizer (Q1-verified: tokenizer-compat dir already on disk).
+    tokenizer:
+      repo: "Qwen/Qwen4-35B-A3B"
+      include: "tokenizer-compat/*"
+      local: "tokenizers/Qwen4-35B-A3B/tokenizer-compat"
 
   - id: "muse-glimmer-30b"
     match: ["muse-glimmer", "muse_glimmer"]
+    alias: "muse-glimmer-30b"
+    # No MTP draft weights (tensor-probed); DFlash companion provides
+    # speculation instead.
+    default_speed: "baseline"
+    vram_target_gb: 24
     # Attach the official DFlash draft model when a dflash-*.gguf is found
     # next to the target or in MODEL_DIR (LLM_DFLASH=0 disables).
     dflash: true
     dflash_hint: 'hf download unsloth/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --local-dir "<model-dir>"'
+    # tokenizer:
+    #   repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF"
+    #   include: "tokenizer*"
+    #   local: "tokenizers/Muse-Glimmer-1.5-30B"
+    # (unverified — enable after confirming the repo ships tokenizer files)
+
+  - id: "deepseek-r1-distill-qwen-32b"
+    match: ["deepseek-r1-distill"]
+    alias: "deepseek-r1-distill-qwen-32b"
+    default_speed: "baseline"
+    vram_target_gb: 22
+    tokenizer:
+      repo: "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B"
+      include: "tokenizer*"
+      local: "tokenizers/DeepSeek-R1-Distill-Qwen-32B"
+
+  - id: "qwen25-coder-32b"
+    match: ["qwen2.5-coder-32b"]
+    alias: "qwen2.5-coder-32b-instruct"
+    default_speed: "baseline"
+    vram_target_gb: 22
+    tokenizer:
+      repo: "Qwen/Qwen2.5-Coder-32B-Instruct"
+      include: "tokenizer*"
+      local: "tokenizers/Qwen2.5-Coder-32B"
+
+  - id: "qwen25-coder-1.5b"
+    match: ["qwen2.5-coder-1.5b"]
+    # Historical tag = filename stem of the Q8_0 file (saved bench rows use it).
+    alias: "qwen2.5-coder-1.5b-instruct-q8_0"
+    default_speed: "baseline"
+    vram_target_gb: 21
+    tokenizer:
+      repo: "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+      include: "tokenizer*"
+      local: "tokenizers/Qwen2.5-Coder-1.5B"
 
 downloads:
   # ---- Bundles -------------------------------------------------------------
@@ -92,6 +204,7 @@ downloads:
       - "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
       - "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
       - "mmproj-F16.gguf"
+    # dest_dir: "/ssd/local-llm/models"   # optional: keep hot models off the HDD
 
   - id: "qwen4-35b-a3b-iq3s"
     label: "Qwen4-35B-A3B UD-IQ3_S only (~27.8 GB, high-speed 3-bit; partial offload on 24 GB) + vision projector"

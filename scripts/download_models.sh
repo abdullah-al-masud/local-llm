@@ -39,29 +39,34 @@ echo "================================================================="
 download_model() {
     local repo="$1"
     local filename="$2"
+    # Optional per-recipe dest_dir (models.yaml); "" = MODEL_DIR. Lets hot
+    # models download straight to an SSD while bulk stays on the HDD.
+    local dest_dir="${3:-${MODEL_DIR}}"
 
     echo ""
     echo "[+] Downloading: ${filename}"
     echo "    Repository: ${repo}"
 
-    if [ -f "${MODEL_DIR}/${filename}" ]; then
-        echo "    --> File already exists at ${MODEL_DIR}/${filename}. Skipping."
+    if [ -f "${dest_dir}/${filename}" ]; then
+        echo "    --> File already exists at ${dest_dir}/${filename}. Skipping."
     else
+        mkdir -p "${dest_dir}"
         hf download "${repo}" "${filename}" \
-            --local-dir "${MODEL_DIR}"
+            --local-dir "${dest_dir}"
         echo "    --> Completed: ${filename}"
     fi
 }
 
-# Download every (repo, file) pair printed by yconf for one recipe/bundle id.
+# Download every (repo, file, dest) triple printed by yconf for one
+# recipe/bundle id; empty dest falls back to MODEL_DIR.
 download_recipe() {
-    local id="$1" repo file files
+    local id="$1" repo file dest files
     files="$(python3 "${YCONF}" download-files --id "${id}")" || exit 1
     echo ""
     echo "[*] Recipe '${id}':"
-    while IFS=$'\t' read -r repo file; do
+    while IFS=$'\t' read -r repo file dest; do
         [ -n "${repo}" ] || continue
-        download_model "${repo}" "${file}"
+        download_model "${repo}" "${file}" "${dest:-${MODEL_DIR}}"
     done <<< "${files}"
 }
 

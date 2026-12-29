@@ -122,6 +122,52 @@ class ModelRegistryTests(unittest.TestCase):
         # No default_ctx -> VRAM calculator decides (ctx_set stays 0).
         self.assertIn("YCONF_MC_CTX_SET=0", out)
 
+    def test_per_model_speed_and_vram_defaults(self):
+        # Model-dependent params (G2 reorg): registry entries carry their own
+        # speed/VRAM defaults; unregistered models get empty strings so the
+        # caller falls through to settings.yaml.
+        out = yconf.model_config("/hdd/x/Qwen4-35B-A3B.gguf", "Qwen4-35B-A3B", "")
+        self.assertIn("YCONF_MC_SPEED_MODE=maxspeed", out)
+        self.assertIn("YCONF_MC_VRAM_TARGET_GB=24", out)
+        out = yconf.model_config("/m/text.gguf", "text", "text")
+        self.assertIn("YCONF_MC_SPEED_MODE=''", out)
+        self.assertIn("YCONF_MC_VRAM_TARGET_GB=''", out)
+
+    def test_qwen4_tokenizer_pairing(self):
+        # G1: eval tokenizer comes from the registry, not a hardcoded path.
+        out = yconf.model_config("/hdd/x/Qwen4-35B-A3B.gguf", "Qwen4-35B-A3B", "")
+        self.assertIn("YCONF_MC_TOK_REPO=Qwen/Qwen4-35B-A3B", out)
+        self.assertIn("tokenizer-compat", out)
+        # Models without a tokenizer entry emit empty fields (eval_quality.sh
+        # then fails loudly instead of silently using the wrong tokenizer).
+        out = yconf.model_config("/m/text.gguf", "text", "text")
+        self.assertIn("YCONF_MC_TOK_REPO=''", out)
+
+    def test_search_dirs_and_models_list(self):
+        # search-dirs/models-list must not crash and must be tab-separated.
+        yconf.search_dirs()
+        rows = yconf.models_list().splitlines()
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertEqual(len(row.split("\t")), 3)
+        ids = {row.split("\t")[0] for row in rows}
+        self.assertIn("qwen4-35b-a3b", ids)
+
+    def test_tokenizer_for_served_model(self):
+        # G1: eval tokenizer pairing resolves from the registry by GGUF path —
+        # the served alias may be a machine-wide suffix ('coder-primary') that
+        # matches no registry entry, so path is the reliable key.
+        out = yconf.tokenizer_for(
+            path="/hdd/downloads/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            name="Qwen4-35B-A3B", alias="coder-primary")
+        repo, include, local = out.split("\t")
+        self.assertEqual(repo, "Qwen/Qwen4-35B-A3B")
+        self.assertIn("tokenizer-compat", include)
+        self.assertTrue(local)
+        # Unknown model -> all fields empty (eval_quality.sh fails loudly
+        # instead of silently using another model's tokenizer).
+        self.assertEqual(yconf.tokenizer_for(path="/x/other.gguf"), "\t\t")
+
 
 class DownloadRecipeTests(unittest.TestCase):
     def test_bundle_expands_to_all_member_files(self):
@@ -133,6 +179,13 @@ class DownloadRecipeTests(unittest.TestCase):
         self.assertIn("qwen2.5-coder-32b-instruct-q4_k_m.gguf", joined)
         self.assertIn("UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf", joined)
         self.assertIn("mmproj-F16.gguf", joined)
+
+    def test_every_file_row_has_a_dest_field(self):
+        # download-files emits repo<TAB>file<TAB>dest (dest "" = MODEL_DIR);
+        # download_models.sh reads the third column.
+        for line in yconf.download_files("all").splitlines():
+            parts = line.split("\t")
+            self.assertEqual(len(parts), 3, "missing dest column: %r" % line)
 
     def test_menu_indices_map_to_ids(self):
         first = yconf.download_id(1)
