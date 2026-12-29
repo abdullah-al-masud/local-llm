@@ -116,8 +116,10 @@ eval:
   # The old harness default (2048) made max_context_len negative for
   # aime25 (32k gen budget) — every prompt was sliced to EMPTY — and
   # truncated ifeval prompts to 767 tokens (Q1/Q2, 2026-12-30 review).
-  # Keep <= the server context window (server-side rejection is louder
-  # than silent truncation, but still avoid it).
+  # NOTE: eval_quality.sh also passes tokenized_requests=False (the current
+  # llama-server build rejects token-ID-array prompts), which skips this
+  # truncation entirely — max_length stays as the safety bound if tokenized
+  # requests are ever re-enabled. Keep <= the server context window.
   max_length: 65536
 
 # scripts/benchmark_all.sh defaults (BENCH_* env vars override).

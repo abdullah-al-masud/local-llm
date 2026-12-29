@@ -251,6 +251,13 @@ echo "Results -> ${OUT_DIR}"
 # tasks/ overrides (aime25 stop tokens) shadow the packaged lm-eval configs;
 # max_length must exceed the largest task's max_gen_toks + prompt length
 # (settings.yaml eval.max_length — the 2048 default emptied AIME prompts).
+# tokenized_requests=False sends the ORIGINAL prompt strings (the server
+# tokenizes with its own vocabulary — no detokenize round-trip). Required:
+# the current llama-server build rejects token-ID-array prompts with
+# "[json.exception.type_error.302] type must be string, but is array"
+# (verified 2026-12-30 against the live patched build; the 2026-12-22 server
+# accepted arrays). With it off, harness-side max_length truncation is
+# skipped — the server's -c context is the limit and rejects loudly.
 INCLUDE_PATH_ARGS=()
 if [ -d "${SCRIPT_DIR}/tasks" ]; then
     INCLUDE_PATH_ARGS=(--include_path "${SCRIPT_DIR}/tasks")
@@ -258,7 +265,7 @@ fi
 
 "${LM_EVAL}" \
   --model local-completions \
-  --model_args "model=${MODEL},base_url=http://127.0.0.1:${PORT}/v1/completions,tokenizer=${TOKENIZER},num_concurrency=${CONCURRENCY},timeout=${TIMEOUT},max_length=${MAX_LENGTH}" \
+  --model_args "model=${MODEL},base_url=http://127.0.0.1:${PORT}/v1/completions,tokenizer=${TOKENIZER},num_concurrency=${CONCURRENCY},timeout=${TIMEOUT},max_length=${MAX_LENGTH},tokenized_requests=False" \
   --tasks ${TASKS} \
   "${UNSAFE_FLAG[@]}" \
   "${LIMIT[@]}" \

@@ -93,7 +93,7 @@ endpoint. The harness model type is `local-completions`:
 ```bash
 .venv-eval/bin/lm_eval \
   --model local-completions \
-  --model_args model=coder-primary,base_url=http://127.0.0.1:8080/v1/completions,tokenizer=/home/masud/hdd/local-llm/downloads/tokenizers/Qwen4-35B-A3B/tokenizer-compat,num_concurrency=2,timeout=900,max_length=65536 \
+  --model_args model=coder-primary,base_url=http://127.0.0.1:8080/v1/completions,tokenizer=/home/masud/hdd/local-llm/downloads/tokenizers/Qwen4-35B-A3B/tokenizer-compat,num_concurrency=2,timeout=900,max_length=65536,tokenized_requests=False \
   --tasks gsm8k --limit 5 \
   --include_path scripts/eval/quality/tasks \
   --output_path /tmp/eval-smoke
@@ -109,6 +109,7 @@ Key `model_args`:
 | `num_concurrency` | Parallel requests. Keep 2–4; the server serializes anyway and high concurrency skews per-request timings (doesn't affect correctness — tasks are greedy, `do_sample: false`). |
 | `timeout` | 900 s is safe for long CoT generations on a cold 35B model. |
 | `max_length` | Harness-side context assumption. **Must exceed the largest task's `max_gen_toks` + prompt length** — lm-eval truncates every prompt to `max_length - 1 - max_gen_toks` tokens before sending (gotcha #6). Default in `configs/settings.yaml` (`eval.max_length`): 65536; the wrapper passes it automatically. |
+| `tokenized_requests` | **`False` (required with the current server build).** lm-eval's default sends prompts as token-ID arrays; the patched llama-server build rejects those with `[json.exception.type_error.302] type must be string, but is array` (verified 2026-12-30; the 2026-12-22 server build accepted them). With it off, the original prompt strings are sent and the server tokenizes with its own vocabulary; harness-side truncation is skipped (the server's `-c` is the limit). |
 
 Useful flags: `--limit N` (smoke only — the harness warns not to report
 metrics from limited runs), `--num_fewshot` override, `--output_path DIR`
@@ -159,6 +160,12 @@ metrics from limited runs), `--num_fewshot` override, `--output_path DIR`
    mmlu_pro) were unaffected, which is why core scores looked plausible.
    Fix: pass `max_length=65536` (wrapper does it automatically from
    `eval.max_length` in `configs/settings.yaml`; keep ≤ server ctx).
+   **Third layer (2026-12-30):** the current llama-server build rejects
+   lm-eval's default token-ID-array prompts outright (400 "type must be
+   string, but is array") — the wrapper passes `tokenized_requests=False`
+   (string prompts, server-side tokenization). The three fixes belong
+   together; a 0-score AIME run can now only mean the model failed the
+   problems, not the harness.
 7. **Task stop-token lists are model-family-specific.** The packaged aime25
    `until: ["Question:", "</s>", "##", "<|eot_id|>"]` is Llama-tuned: `##`
    stops thinking-model generations at the first markdown heading (answer
