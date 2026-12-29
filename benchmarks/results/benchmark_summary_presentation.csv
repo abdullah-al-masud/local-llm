@@ -1,9 +1,9 @@
-Run,Model,Date,Context (tokens),Short Q&A - decode (tok/s),Short Q&A - first token (s),Code gen - decode (tok/s),Code gen - first token (s),Long prompt (~2-3k tok) - cold prefill (tok/s),Peak VRAM (GiB)
-qwen4-35b-a3b-ud-iq3_s-mtp,qwen4-35b-a3b,2026-12-15 21:55,16384,171.8,0.18,218.2,0.12,1887.6,17.8
-qwen4-35b-a3b-ud-iq4_xs-mtp,qwen4-35b-a3b,2026-12-15 21:51,16384,161.6,0.17,216.9,0.11,1925.4,19.9
-qwen4-35b-a3b-ud-iq3_s-baseline,qwen4-35b-a3b,2026-12-15 21:54,16384,130.0,2.08,135.4,2.45,117.6,17.4
-qwen4-35b-a3b-ud-iq4_xs-baseline,qwen4-35b-a3b,2026-12-15 21:51,16384,129.6,1.94,134.1,2.33,126.8,19.4
-qwen2.5-coder-32b-instruct-baseline,qwen2.5-coder-32b-instruct,2026-12-15 21:45,16384,40.9,0.07,41.0,0.07,1456.7,21.2
-deepseek-r1-distill-qwen-32b-baseline,deepseek-r1-distill-qwen-32b,2026-12-15 21:43,16384,40.1,0.10,40.1,0.14,1144.9,21.2
-qwen3.8-27b-ud-q4_k_m-baseline,qwen3.8-27b-ud-q4_k_m,2026-12-15 21:48,16384,50.1,0.26,50.0,0.16,1283.5,16.0
-qwen2.5-coder-1.5b-instruct-q8_0-baseline,qwen2.5-coder-1.5b-instruct-q8_0,2026-12-15 21:43,16384,312.9,0.01,319.8,0.01,12219.5,2.6
+Run,Model,Date,Context (tokens),Short Q&A - decode (tok/s),Short Q&A - first token (s),Code gen - decode (tok/s),Code gen - first token (s),Long prompt (~2-3k tok) - cold prefill (tok/s),Peak VRAM (GiB),Hash-stable
+qwen4-35b-a3b-ud-iq3_s-mtp,qwen4-35b-a3b,2026-12-15 21:55,16384,171.8,0.18,218.2,0.12,1887.6,17.8,yes
+qwen4-35b-a3b-ud-iq4_xs-mtp,qwen4-35b-a3b,2026-12-15 21:51,16384,161.6,0.17,216.9,0.11,1925.4,19.9,yes
+qwen4-35b-a3b-ud-iq3_s-baseline,qwen4-35b-a3b,2026-12-15 21:54,16384,130.0,2.08,135.4,2.45,117.6,17.4,yes
+qwen4-35b-a3b-ud-iq4_xs-baseline,qwen4-35b-a3b,2026-12-15 21:51,16384,129.6,1.94,134.1,2.33,126.8,19.4,yes
+qwen2.5-coder-32b-instruct-baseline,qwen2.5-coder-32b-instruct,2026-12-15 21:45,16384,40.9,0.07,41.0,0.07,1456.7,21.2,yes
+deepseek-r1-distill-qwen-32b-baseline,deepseek-r1-distill-qwen-32b,2026-12-15 21:43,16384,40.1,0.10,40.1,0.14,1144.9,21.2,no
+qwen3.8-27b-ud-q4_k_m-baseline,qwen3.8-27b-ud-q4_k_m,2026-12-15 21:48,16384,50.1,0.26,50.0,0.16,1283.5,16.0,yes
+qwen2.5-coder-1.5b-instruct-q8_0-baseline,qwen2.5-coder-1.5b-instruct-q8_0,2026-12-15 21:43,16384,312.9,0.01,319.8,0.01,12219.5,2.6,no

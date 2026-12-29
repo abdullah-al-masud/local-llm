@@ -64,7 +64,7 @@ workflow → optimization → measurement → automation:
 |---|---|---|---|
 | **System architecture** | **End-to-end integration** | Model, editor, LM server, and agent workflow wired into one stack; the OpenAI-compatible API boundary keeps editor and engine swappable | whole repo, `scripts/env.sh` |
 | **Model management** | **LLM download support** | Interactive Hugging Face download menu, model discovery, multi-model roster with quant guidance — pick models that fit your hardware's VRAM | `scripts/download_models.sh`, `scripts/list_models.sh`, `MODEL_SELECTION_MATRIX.md` |
-| **LM server** | **llama.cpp `llama-server`** | OpenAI-compatible API on `:8080`, full GPU offload (`-ngl 99`), large context windows (up to 256k on flagship MoE models) | `scripts/start_server.sh`, `scripts/install_llama_cpp.sh` |
+| **LM server** | **llama.cpp `llama-server`** | OpenAI-compatible API on `:8080`, automatic GPU offload with RAM fallback, large context windows (up to 256k on flagship MoE models) | `scripts/start_server.sh`, `scripts/install_llama_cpp.sh` |
 | **LM server** | **Three speed modes** | One launcher, three modes: `baseline` (q8_0 KV, stable), `maxspeed` (embedded MTP n2 + q4_0 KV + `-bs`), `ngram` (VRAM-neutral speculation) | `scripts/start_server.sh`, `scripts/switch_mtp.sh` |
 | **LM server** | **Vision (multimodal)** | Qwen4-35B-A3B is natively image-text-to-text — attach the 858 MB `mmproj-F16.gguf` projector (`LLM_VISION=1`) and the OpenAI-compatible endpoint accepts image inputs | `scripts/start_server.sh`, `scripts/download_models.sh` |
 | **LM server** | **Prompt caching** | `--cache-prompt` prefix caching — ~95% cache hit on a 128k-token agent task; first-turn prefill minutes → sub-second follow-ups (the single biggest agent-loop win) | `scripts/start_server.sh` |
@@ -211,16 +211,16 @@ then copy `.clinerules/` into each project as above.
 
 ### Benchmark runs (auto-generated)
 
-| Run | Model | Date | Context (tokens) | Short Q&A - decode (tok/s) | Short Q&A - first token (s) | Code gen - decode (tok/s) | Code gen - first token (s) | Long prompt (~2-3k tok) - cold prefill (tok/s) | Peak VRAM (GiB) |
-|---|---|---|---|---|---|---|---|---|---|
-| qwen4-35b-a3b-ud-iq3_s-mtp | qwen4-35b-a3b | 2026-12-15 21:55 | 16384 | 171.8 | 0.18 | 218.2 | 0.12 | 1887.6 | 17.8 |
-| qwen4-35b-a3b-ud-iq4_xs-mtp | qwen4-35b-a3b | 2026-12-15 21:51 | 16384 | 161.6 | 0.17 | 216.9 | 0.11 | 1925.4 | 19.9 |
-| qwen4-35b-a3b-ud-iq3_s-baseline | qwen4-35b-a3b | 2026-12-15 21:54 | 16384 | 130.0 | 2.08 | 135.4 | 2.45 | 117.6 | 17.4 |
-| qwen4-35b-a3b-ud-iq4_xs-baseline | qwen4-35b-a3b | 2026-12-15 21:51 | 16384 | 129.6 | 1.94 | 134.1 | 2.33 | 126.8 | 19.4 |
-| qwen2.5-coder-32b-instruct-baseline | qwen2.5-coder-32b-instruct | 2026-12-15 21:45 | 16384 | 40.9 | 0.07 | 41.0 | 0.07 | 1456.7 | 21.2 |
-| deepseek-r1-distill-qwen-32b-baseline | deepseek-r1-distill-qwen-32b | 2026-12-15 21:43 | 16384 | 40.1 | 0.10 | 40.1 | 0.14 | 1144.9 | 21.2 |
-| qwen3.8-27b-ud-q4_k_m-baseline | qwen3.8-27b-ud-q4_k_m | 2026-12-15 21:48 | 16384 | 50.1 | 0.26 | 50.0 | 0.16 | 1283.5 | 16.0 |
-| qwen2.5-coder-1.5b-instruct-q8_0-baseline | qwen2.5-coder-1.5b-instruct-q8_0 | 2026-12-15 21:43 | 16384 | 312.9 | 0.01 | 319.8 | 0.01 | 12219.5 | 2.6 |
+| Run | Model | Date | Context (tokens) | Short Q&A - decode (tok/s) | Short Q&A - first token (s) | Code gen - decode (tok/s) | Code gen - first token (s) | Long prompt (~2-3k tok) - cold prefill (tok/s) | Peak VRAM (GiB) | Hash-stable |
+|---|---|---|---|---|---|---|---|---|---|---|
+| qwen4-35b-a3b-ud-iq3_s-mtp | qwen4-35b-a3b | 2026-12-15 21:55 | 16384 | 171.8 | 0.18 | 218.2 | 0.12 | 1887.6 | 17.8 | yes |
+| qwen4-35b-a3b-ud-iq4_xs-mtp | qwen4-35b-a3b | 2026-12-15 21:51 | 16384 | 161.6 | 0.17 | 216.9 | 0.11 | 1925.4 | 19.9 | yes |
+| qwen4-35b-a3b-ud-iq3_s-baseline | qwen4-35b-a3b | 2026-12-15 21:54 | 16384 | 130.0 | 2.08 | 135.4 | 2.45 | 117.6 | 17.4 | yes |
+| qwen4-35b-a3b-ud-iq4_xs-baseline | qwen4-35b-a3b | 2026-12-15 21:51 | 16384 | 129.6 | 1.94 | 134.1 | 2.33 | 126.8 | 19.4 | yes |
+| qwen2.5-coder-32b-instruct-baseline | qwen2.5-coder-32b-instruct | 2026-12-15 21:45 | 16384 | 40.9 | 0.07 | 41.0 | 0.07 | 1456.7 | 21.2 | yes |
+| deepseek-r1-distill-qwen-32b-baseline | deepseek-r1-distill-qwen-32b | 2026-12-15 21:43 | 16384 | 40.1 | 0.10 | 40.1 | 0.14 | 1144.9 | 21.2 | no |
+| qwen3.8-27b-ud-q4_k_m-baseline | qwen3.8-27b-ud-q4_k_m | 2026-12-15 21:48 | 16384 | 50.1 | 0.26 | 50.0 | 0.16 | 1283.5 | 16.0 | yes |
+| qwen2.5-coder-1.5b-instruct-q8_0-baseline | qwen2.5-coder-1.5b-instruct-q8_0 | 2026-12-15 21:43 | 16384 | 312.9 | 0.01 | 319.8 | 0.01 | 12219.5 | 2.6 | no |
 
 > Generated from `benchmarks/results/benchmark_summary_presentation.csv` by `scripts/update_readme_benchmarks.py` — do not edit between the markers; refresh with `python3 scripts/bench_summary.py --presentation && python3 scripts/update_readme_benchmarks.py`.
 

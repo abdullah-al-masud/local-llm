@@ -184,8 +184,11 @@ PRESENTATION_METRIC_HEADERS = {
 def build_presentation_table(runs):
     """README-friendly pivot of the same data as build_table(): one row per
     run, business column names with explicit units, rounded values, and a
-    single Peak VRAM column (max across workloads, GiB). The raw CSV keeps the
-    full per-workload detail; this is the table meant for sharing."""
+    single Peak VRAM column (max across workloads, GiB) and a Hash-stable
+    column (greedy double-pass reproducibility across workloads: yes if every
+    recorded hash_crosscheck is MATCH, no if any is DIFF, — if none recorded).
+    The raw CSV keeps the full per-workload detail; this is the table meant
+    for sharing."""
     workloads = []
     for d in runs:
         for r in d.get("results", []):
@@ -199,6 +202,7 @@ def build_presentation_table(runs):
         for m in metrics:
             header.append(PRESENTATION_METRIC_HEADERS[m] % label)
     header.append("Peak VRAM (GiB)")
+    header.append("Hash-stable")
 
     rows = []
     for d in runs:
@@ -228,6 +232,14 @@ def build_presentation_table(runs):
                 if v is not None:
                     vrams.append(float(v))
         row.append("%.1f" % (max(vrams) / 1024.0) if vrams else "")
+        hashes = [r.get("hash_crosscheck") for r in by.values()
+                  if r.get("hash_crosscheck")]
+        if not hashes:
+            row.append("—")
+        elif any(h != "MATCH" for h in hashes):
+            row.append("no")
+        else:
+            row.append("yes")
         rows.append(row)
     return header, rows
 
