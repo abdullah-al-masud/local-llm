@@ -26,6 +26,7 @@
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 
@@ -94,43 +95,56 @@ def _q(value):
 
 # ---- shell settings -----------------------------------------------------------
 
+# Top-level sections served by `shell settings`, mapped to their YCONF_*
+# variable prefix. Sections missing from this map are NOT emitted
+# (speed_profiles is served via `shell speed-profile` / `speed-args`).
+# Adding a key to a listed section needs NO code change here — the emitter
+# walks every leaf and emits YCONF_<PREFIX>_<KEY>.
+_SHELL_PREFIXES = {
+    "server": "SV",
+    "defaults": "DEF",
+    "vram": "VRAM",
+    "vision": "VISION",
+    "bench": "BENCH",
+    "eval": "EVAL",
+}
+
+
+def _shell_scalar(value):
+    """Render one YAML leaf as a shell-safe scalar string.
+
+    Booleans -> 1/0; lists -> space-joined (consumers `read -ra` them);
+    everything else -> str(). Nested mappings inside a served section are
+    rejected by the caller (use a dedicated subcommand for those).
+    """
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, list):
+        return " ".join(str(v) for v in value)
+    return str(value)
+
+
 def shell_settings():
     s = load_settings()
-    server = _dig(s, "server")
-    defaults = _dig(s, "defaults")
-    vram = _dig(s, "vram")
-    vision = _dig(s, "vision")
-    bench = _dig(s, "bench")
-    lines = [
-        "YCONF_SV_HOST=%s" % _q(server["host"]),
-        "YCONF_SV_PORT=%s" % _q(server["port"]),
-        "YCONF_SV_ALIAS_SUFFIX=%s" % _q(server["alias_suffix"]),
-        "YCONF_SV_ALWAYS_FLAGS=%s" % _q(" ".join(server["always_flags"])),
-        "YCONF_DEF_CTX_TOKENS=%s" % _q(defaults["ctx_tokens"]),
-        "YCONF_DEF_SPEED_MODE=%s" % _q(defaults["speed_mode"]),
-        "YCONF_VRAM_DEFAULT_TARGET_GB=%s" % _q(vram["default_target_gb"]),
-        "YCONF_VRAM_KV_RESERVE_GB=%s" % _q(vram["kv_reserve_gb"]),
-        "YCONF_VRAM_CPU_ONLY_MAX_TARGET_GB=%s" % _q(vram["cpu_only_max_target_gb"]),
-        "YCONF_VRAM_AUTOFIT_MIN_TARGET_GB=%s" % _q(vram["autofit_min_target_gb"]),
-        "YCONF_VRAM_NOTE_CTX_TOKENS=%s" % _q(vram["note_ctx_tokens"]),
-        "YCONF_VRAM_SLOTS_DEFAULT=%s" % _q(vram["slots_default"]),
-        "YCONF_VRAM_WAIT_FREE_MIB=%s" % _q(vram["wait_free_mib"]),
-        "YCONF_VRAM_WAIT_TIMEOUT_S=%s" % _q(vram["wait_timeout_s"]),
-        "YCONF_VRAM_GPU_LABEL=%s" % _q(vram["gpu_label"]),
-        "YCONF_VRAM_SYSTEM_RAM_GB=%s" % _q(vram["system_ram_gb"]),
-        "YCONF_VISION_ENABLED_BY_DEFAULT=%s" % (
-            "1" if vision["enabled_by_default"] else "0"),
-        "YCONF_VISION_MMPROJ_PREFS=%s" % _q(" ".join(vision["mmproj_prefs"])),
-        "YCONF_VISION_MMPROJ_GLOB=%s" % _q(vision["mmproj_glob"]),
-        "YCONF_VISION_DFLASH_GLOB=%s" % _q(vision["dflash_glob"]),
-        "YCONF_BENCH_PORT=%s" % _q(bench["port"]),
-        "YCONF_BENCH_CTX=%s" % _q(bench["ctx"]),
-        "YCONF_BENCH_NGL=%s" % _q(bench["ngl"]),
-        "YCONF_BENCH_KV=%s" % _q(bench["kv"]),
-        "YCONF_BENCH_MODES=%s" % _q(bench["modes"]),
-        "YCONF_BENCH_LOAD_TIMEOUT_S=%s" % _q(bench["load_timeout_s"]),
-        "YCONF_BENCH_VRAM_WAIT_S=%s" % _q(bench["vram_wait_s"]),
-    ]
+    lines = []
+    for section, prefix in _SHELL_PREFIXES.items():
+        node = s.get(section)
+        if node is None:
+            continue  # validate() reports missing required sections
+        if not isinstance(node, dict):
+            raise ConfigError("settings.yaml: section '%s' must be a mapping"
+                              % section)
+        for key, value in node.items():
+            if isinstance(value, dict):
+                raise ConfigError(
+                    "settings.yaml: unexpected nesting at %s.%s — sections "
+                    "served by 'shell settings' must hold scalars/lists only"
+                    % (section, key))
+            var = "YCONF_%s_%s" % (
+                prefix,
+                re.sub(r"[^A-Za-z0-9]", "_", str(key)).upper(),
+            )
+            lines.append("%s=%s" % (var, _q(_shell_scalar(value))))
     return "\n".join(lines)
 
 

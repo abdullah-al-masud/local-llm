@@ -13,7 +13,7 @@
 # Usage:
 #   ./scripts/eval/quality/eval_quality.sh smoke            # gsm8k --limit 5 (pipeline check)
 #   ./scripts/eval/quality/eval_quality.sh core             # humaneval, humaneval_plus, mbpp, gsm8k
-#   ./scripts/eval/quality/eval_quality.sh frontier         # gpqa_diamond, aime25, mmlu_pro, ifeval
+#   ./scripts/eval/quality/eval_quality.sh frontier         # aime25, mmlu_pro, ifeval
 #   ./scripts/eval/quality/eval_quality.sh full             # core + gpqa_diamond + mmlu + ifeval
 #   EVAL_TASKS="humaneval mbpp" \
 #     ./scripts/eval/quality/eval_quality.sh custom         # arbitrary task list (dashboard)
@@ -21,36 +21,50 @@
 #   ./scripts/eval/quality/eval_quality.sh --list-tasks     # show tier task lists
 #
 # Env:
-#   EVAL_PORT     server port            (default 8080)
+#   EVAL_PORT     server port            (default: eval.port from settings.yaml)
 #   EVAL_MODEL    served model name      (default coder-primary; any string —
 #                 the server ignores it, it's just a result tag)
 #   EVAL_TOKENIZER  local tokenizer dir (default: MODEL_DIR/tokenizers/
 #                 Qwen4-35B-A3B/tokenizer-compat; auto-downloaded if missing)
-#   EVAL_CONCURRENCY  parallel requests  (default 2)
+#   EVAL_CONCURRENCY  parallel requests  (default: eval.concurrency)
+#   EVAL_TIMEOUT  per-request timeout s  (default: eval.timeout)
+#   EVAL_MAX_LENGTH  harness context assumption (default: eval.max_length;
+#                 passed to lm-eval as model_args max_length=... — see
+#                 settings.yaml eval.max_length for why this must not be 2048)
 #   EVAL_ACK_CACHE_EVICTION  1 = skip the prompt-cache-eviction confirmation
-#   EVAL_TIMEOUT  per-request timeout s  (default 900)
 #
 # Notes:
 #   - The server must already be running (scripts/start_server.sh); this
 #     script does NOT launch one (quality runs share the speed-bench server
 #     config on purpose).
 #   - Tasks use raw completion prompts -> /v1/completions (NOT chat).
+#   - Task-config overrides live in scripts/eval/quality/tasks/ and are
+#     loaded via --include_path (they shadow the packaged lm-eval tasks of
+#     the same name; see tasks/aime25.yaml for the Q1 stop-token fix).
 #   - humaneval* tasks execute model-generated code in a sandboxed test
 #     harness; --confirm_run_unsafe_code is passed for them.
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Repo root: scripts/eval/quality -> repo. (.venv-eval and benchmarks/ live
+# at the repo root, NOT under scripts/ — the eval/ reorg kept ../../ paths
+# here by mistake; fixed 2026-12-30.)
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 # shellcheck source=../../env.sh
 source "${SCRIPT_DIR}/../../env.sh"
 
-PORT="${EVAL_PORT:-8080}"
+# Eval defaults from configs/settings.yaml (eval: section); EVAL_* overrides.
+eval "$(python3 "${SCRIPT_DIR}/../../yconf.py" shell settings)" || exit 1
+
+PORT="${EVAL_PORT:-${YCONF_EVAL_PORT}}"
 MODEL="${EVAL_MODEL:-coder-primary}"
 TOKENIZER="${EVAL_TOKENIZER:-${MODEL_DIR}/tokenizers/Qwen4-35B-A3B/tokenizer-compat}"
-CONCURRENCY="${EVAL_CONCURRENCY:-2}"
-TIMEOUT="${EVAL_TIMEOUT:-900}"
+CONCURRENCY="${EVAL_CONCURRENCY:-${YCONF_EVAL_CONCURRENCY}}"
+TIMEOUT="${EVAL_TIMEOUT:-${YCONF_EVAL_TIMEOUT}}"
+MAX_LENGTH="${EVAL_MAX_LENGTH:-${YCONF_EVAL_MAX_LENGTH}}"
 
-LM_EVAL="${SCRIPT_DIR}/../../.venv-eval/bin/lm_eval"
+LM_EVAL="${REPO_ROOT}/.venv-eval/bin/lm_eval"
 
 # --- Tier definitions ---------------------------------------------------------
 TIER_SMOKE="gsm8k"
@@ -138,7 +152,7 @@ fi
 
 # Cache-protection guard: eval traffic (raw completion prompts, concurrency
 # ${CONCURRENCY}) evicts the live server's single --cache-prompt slot.
-if [ "${PORT}" = "8080" ] && [ "${EVAL_ACK_CACHE_EVICTION:-0}" != "1" ]; then
+if [ "${PORT}" = "${YCONF_SV_PORT}" ] && [ "${EVAL_ACK_CACHE_EVICTION:-0}" != "1" ]; then
   echo "[!] Target :${PORT} is the live server; this eval run will evict its prompt cache." >&2
   if [ -t 0 ]; then
     read -rp "    Continue and evict the cache? [y/N] " _ack
@@ -173,20 +187,29 @@ done
 # --- Result path --------------------------------------------------------------
 STAMP="$(date +%Y%m%dT%H%M%S)"
 TAG="$(echo "${MODEL}" | tr '[:upper:]' '[:lower:]')"
-OUT_DIR="${SCRIPT_DIR}/../../benchmarks/results/eval/${TAG}/${STAMP}_${TIER_TAG}"
+OUT_DIR="${REPO_ROOT}/benchmarks/results/eval/${TAG}/${STAMP}_${TIER_TAG}"
 mkdir -p "${OUT_DIR}"
 
 echo "=== Quality eval: tier=${TIER} tasks=[${TASKS}] model=${MODEL} ==="
 echo "Results -> ${OUT_DIR}"
 
 # --- Run ----------------------------------------------------------------------
+# tasks/ overrides (aime25 stop tokens) shadow the packaged lm-eval configs;
+# max_length must exceed the largest task's max_gen_toks + prompt length
+# (settings.yaml eval.max_length — the 2048 default emptied AIME prompts).
+INCLUDE_PATH_ARGS=()
+if [ -d "${SCRIPT_DIR}/tasks" ]; then
+    INCLUDE_PATH_ARGS=(--include_path "${SCRIPT_DIR}/tasks")
+fi
+
 "${LM_EVAL}" \
   --model local-completions \
-  --model_args "model=${MODEL},base_url=http://127.0.0.1:${PORT}/v1/completions,tokenizer=${TOKENIZER},num_concurrency=${CONCURRENCY},timeout=${TIMEOUT}" \
+  --model_args "model=${MODEL},base_url=http://127.0.0.1:${PORT}/v1/completions,tokenizer=${TOKENIZER},num_concurrency=${CONCURRENCY},timeout=${TIMEOUT},max_length=${MAX_LENGTH}" \
   --tasks ${TASKS} \
   "${UNSAFE_FLAG[@]}" \
   "${LIMIT[@]}" \
   "${EXTRA_ARGS[@]}" \
+  "${INCLUDE_PATH_ARGS[@]}" \
   --output_path "${OUT_DIR}" \
   2>&1 | tee "${OUT_DIR}/stdout.log"
 

@@ -1,0 +1,53 @@
+# scripts/eval/quality/tasks/aime25.yaml
+# ==============================================================================
+# Override of the packaged lm-eval `aime25` task, loaded via
+#   --include_path scripts/eval/quality/tasks
+# (TaskManager processes built-in tasks FIRST, then include_path — a same-named
+#  YAML here wins. Verified against lm-eval 0.4.13, tasks/manager.py.)
+#
+# WHY THIS OVERRIDE EXISTS (review Q1, 2026-12-30 — AIME25 scored 0/30):
+#   The packaged generation_kwargs are tuned for Llama-family checkpoints:
+#     until: ["Question:", "</s>", "##", "<|eot_id|>"]
+#   - "##" stops generation at the FIRST markdown heading — fatal for thinking
+#     models that structure reasoning with headings ("## Step 1", ...); the
+#     final answer never appears, so exact_match scores 0.
+#   - "</s>" and "<|eot_id|>" are Llama tokens that do not exist in the Qwen4
+#     tokenizer (they are inert here, but they mask the real problem).
+#   The Qwen family used by this repo's roster terminates assistant turns
+#   with "" (see tokenizer-compat/chat_template.jinja and the server's
+#   eos_token in /props); llama-server also stops at its own EOS by default,
+#   so no explicit EOS stop string is needed in `until`.
+#
+#   NOTE — the other half of the 0/30 result was a HARNESS bug, not a task
+#   bug: lm-eval's APIModel defaults to max_length=2048, so
+#   max_context_len = 2047 - 32768 < 0 and every short prompt was sliced to
+#   EMPTY before being sent. That is fixed by eval.max_length in
+#   configs/settings.yaml (passed as model_args max_length=...). Keep the two
+#   fixes together; re-check this file if lm-eval changes truncation defaults.
+# ==============================================================================
+tag:
+  - math_word_problems
+task: aime25
+dataset_path: math-ai/aime25
+output_type: generate_until
+training_split: test
+fewshot_split: test
+test_split: test
+doc_to_text: "Question: {{problem}}\nAnswer:"
+doc_to_target: "{{answer}}"
+# Resolved via the package-import fallback (no utils.py next to this YAML).
+process_results: !function lm_eval.tasks.aime.utils.process_results
+metric_list:
+  - metric: exact_match
+    aggregation: mean
+    higher_is_better: true
+generation_kwargs:
+  until:
+    - "Question:"
+  do_sample: false
+  temperature: 0.0
+  max_gen_toks: 32768
+repeats: 1
+num_fewshot: 0
+metadata:
+  version: 0.0

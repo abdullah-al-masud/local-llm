@@ -2,6 +2,7 @@
 # Regression tests for the YAML config bridge (scripts/yconf.py) and the
 # configs/settings.yaml + configs/models.yaml files it serves.
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -35,6 +36,40 @@ class ShellSettingsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         # Values come from configs/settings.yaml.
         self.assertEqual(result.stdout.split(), ["8080", "coder-primary", "maxspeed"])
+
+    def test_every_settings_leaf_is_emitted(self):
+        # Drift guard: the generic emitter must cover every leaf key of every
+        # served section (speed_profiles is served by `shell speed-profile`).
+        settings = yconf.load_settings()
+        emitted = dict(
+            line.split("=", 1) for line in yconf.shell_settings().splitlines()
+        )
+        expected_names = set()
+        for section, prefix in yconf._SHELL_PREFIXES.items():
+            node = settings.get(section) or {}
+            for key, value in node.items():
+                if isinstance(value, dict):
+                    self.fail("settings.yaml: %s.%s must not nest" % (section, key))
+                var = "YCONF_%s_%s" % (
+                    prefix,
+                    re.sub(r"[^A-Za-z0-9]", "_", str(key)).upper(),
+                )
+                self.assertIn(var, emitted,
+                              "settings.yaml leaf %s.%s is not emitted" % (section, key))
+                expected_names.add(var)
+        # No emitted variable without a YAML leaf behind it (speed_profiles
+        # excluded — it has its own subcommand).
+        for var in emitted:
+            self.assertIn(var, expected_names,
+                          "emitted %s has no settings.yaml leaf" % var)
+
+    def test_eval_section_is_emitted(self):
+        out = yconf.shell_settings()
+        self.assertIn("YCONF_EVAL_PORT=", out)
+        self.assertIn("YCONF_EVAL_MAX_LENGTH=", out)
+        # The Q1 fix depends on max_length exceeding aime25's 32k gen budget.
+        self.assertGreater(int(out.split("YCONF_EVAL_MAX_LENGTH=")[1].split()[0]),
+                           32768)
 
 
 class SpeedProfileTests(unittest.TestCase):
@@ -108,6 +143,51 @@ class DownloadRecipeTests(unittest.TestCase):
     def test_unknown_download_id_raises(self):
         with self.assertRaises(yconf.ConfigError):
             yconf.download_files("does-not-exist")
+
+
+class TaskOverrideTests(unittest.TestCase):
+    # scripts/eval/quality/tasks/ shadows packaged lm-eval task configs via
+    # --include_path. These tests guard the Q1 fixes without needing lm_eval
+    # installed (the full load path is exercised by the eval venv).
+    TASKS_DIR = ROOT / "scripts" / "eval" / "quality" / "tasks"
+
+    def _load(self, name):
+        import yaml
+
+        class _LenientLoader(yaml.SafeLoader):
+            pass
+
+        # lm-eval task YAMLs use !function tags; keep them as raw strings.
+        _LenientLoader.add_multi_constructor(
+            "!", lambda loader, suffix, node: (
+                loader.construct_scalar(node)
+                if isinstance(node, yaml.ScalarNode) else None))
+
+        path = self.TASKS_DIR / name
+        self.assertTrue(path.is_file(), "missing task override %s" % path)
+        with path.open() as fh:
+            return yaml.load(fh, Loader=_LenientLoader)
+
+    def test_aime25_override_stops_are_qwen_safe(self):
+        cfg = self._load("aime25.yaml")
+        until = cfg["generation_kwargs"]["until"]
+        # "##" killed thinking-model generations at the first markdown header
+        # (AIME25 0/30, 2026-12-22 run); Llama-only tokens are inert noise.
+        self.assertNotIn("##", until)
+        self.assertNotIn("<|eot_id|>", until)
+        self.assertNotIn("</s>", until)
+        # Dataset/metric wiring must stay identical to the packaged task.
+        self.assertEqual(cfg["task"], "aime25")
+        self.assertEqual(cfg["dataset_path"], "math-ai/aime25")
+        self.assertEqual(cfg["metric_list"][0]["metric"], "exact_match")
+        self.assertEqual(cfg["generation_kwargs"]["max_gen_toks"], 32768)
+
+    def test_aime25_override_process_results_is_importable_spec(self):
+        cfg = self._load("aime25.yaml")
+        # No utils.py lives next to the override; the spec must resolve via
+        # the package-import fallback in lm_eval's yaml loader.
+        self.assertEqual(cfg["process_results"],
+                         "lm_eval.tasks.aime.utils.process_results")
 
 
 if __name__ == "__main__":

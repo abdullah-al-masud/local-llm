@@ -104,6 +104,22 @@ speed_profiles:
       - "--spec-draft-n-ubatch 64"
       - "--spec-draft-sampling greedy"
 
+# Eval-wrapper defaults (scripts/eval/quality/*; EVAL_* env vars override).
+eval:
+  port: 8080
+  concurrency: 2
+  timeout: 900
+  # Harness-side context assumption passed to lm-eval as model_args
+  # max_length=... (APIModel). lm-eval truncates every prompt to
+  # (max_length - 1 - max_gen_toks) tokens before sending it, so this must
+  # exceed the largest task's max_gen_toks plus the longest prompt.
+  # The old harness default (2048) made max_context_len negative for
+  # aime25 (32k gen budget) — every prompt was sliced to EMPTY — and
+  # truncated ifeval prompts to 767 tokens (Q1/Q2, 2026-12-30 review).
+  # Keep <= the server context window (server-side rejection is louder
+  # than silent truncation, but still avoid it).
+  max_length: 65536
+
 # scripts/benchmark_all.sh defaults (BENCH_* env vars override).
 bench:
   port: 8080

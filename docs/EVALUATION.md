@@ -93,8 +93,9 @@ endpoint. The harness model type is `local-completions`:
 ```bash
 .venv-eval/bin/lm_eval \
   --model local-completions \
-  --model_args model=coder-primary,base_url=http://127.0.0.1:8080/v1/completions,tokenizer=/home/masud/hdd/local-llm/downloads/tokenizers/Qwen4-35B-A3B/tokenizer-compat,num_concurrency=2,timeout=900 \
+  --model_args model=coder-primary,base_url=http://127.0.0.1:8080/v1/completions,tokenizer=/home/masud/hdd/local-llm/downloads/tokenizers/Qwen4-35B-A3B/tokenizer-compat,num_concurrency=2,timeout=900,max_length=65536 \
   --tasks gsm8k --limit 5 \
+  --include_path scripts/eval/quality/tasks \
   --output_path /tmp/eval-smoke
 ```
 
@@ -107,6 +108,7 @@ Key `model_args`:
 | `tokenizer` | **Local path** to the HF tokenizer files (see §3 gotcha #2). Required. |
 | `num_concurrency` | Parallel requests. Keep 2–4; the server serializes anyway and high concurrency skews per-request timings (doesn't affect correctness — tasks are greedy, `do_sample: false`). |
 | `timeout` | 900 s is safe for long CoT generations on a cold 35B model. |
+| `max_length` | Harness-side context assumption. **Must exceed the largest task's `max_gen_toks` + prompt length** — lm-eval truncates every prompt to `max_length - 1 - max_gen_toks` tokens before sending (gotcha #6). Default in `configs/settings.yaml` (`eval.max_length`): 65536; the wrapper passes it automatically. |
 
 Useful flags: `--limit N` (smoke only — the harness warns not to report
 metrics from limited runs), `--num_fewshot` override, `--output_path DIR`
@@ -147,6 +149,25 @@ metrics from limited runs), `--num_fewshot` override, `--output_path DIR`
    humaneval_plus), so the `core` tier takes **hours** per model (first
    task alone: 2147 items ≈ 4 h), `full` longer. Run these in the background
    (`nohup … &`) and poll the log; use `--limit N` for quick checks.
+6. **The harness `max_length` default (2048) silently destroys generations**
+   (root cause of AIME25 = 0/30 in the 2026-12-22 frontier run, and of the
+   suspiciously low IFEval 0.403). `APIModel` truncates every prompt to
+   `max_length - 1 - max_gen_toks` tokens *before sending*. With the default
+   2048: aime25 (`max_gen_toks: 32768`) got a **negative** budget → every
+   prompt was sliced to empty; ifeval (`1280`) kept only the last 767 tokens
+   of long instruction prompts. Tasks with small gen budgets (gsm8k, humaneval,
+   mmlu_pro) were unaffected, which is why core scores looked plausible.
+   Fix: pass `max_length=65536` (wrapper does it automatically from
+   `eval.max_length` in `configs/settings.yaml`; keep ≤ server ctx).
+7. **Task stop-token lists are model-family-specific.** The packaged aime25
+   `until: ["Question:", "</s>", "##", "<|eot_id|>"]` is Llama-tuned: `##`
+   stops thinking-model generations at the first markdown heading (answer
+   never reached → 0/30 even with non-empty prompts), and the Llama tokens
+   don't exist in Qwen4. The Qwen family ends assistant turns with ``
+   (server EOS stops generation by default). Repo-specific overrides live in
+   `scripts/eval/quality/tasks/` (loaded via `--include_path`; a same-named
+   YAML shadows the packaged task — verified on lm-eval 0.4.13). Add an
+   override there rather than editing the venv.
 
 ## 4. Using results as a quality gate
 
