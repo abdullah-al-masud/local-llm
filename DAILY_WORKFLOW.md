@@ -19,6 +19,7 @@ cd /path/to/local-llm   # your clone of this repository
 ./scripts/start_server.sh
 ```
 - The menu now **auto-discovers every GGUF model** in `LOCAL_LLM_MODEL_DIR` (`./scripts/list_models.sh` shows the roster with size/blocks/ctx). Pick the number for your model — typically **Qwen 4 35B A3B** (flagship; 256k context default), **Qwen 2.5 Coder 32B** (daily driver), or **DeepSeek R1 Distill 32B** (deep reasoning).
+- Choose a context window, or press Enter for the model's automatic default. Qwen4 models also offer a speed-mode choice.
 - You are then asked how much VRAM (GB) to allocate — press Enter for the default (24 GB, full offload).
 - Wait ~90–120 seconds while weights load. The script runs in the **foreground**: keep the terminal open.
 

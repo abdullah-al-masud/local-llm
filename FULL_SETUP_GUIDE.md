@@ -202,11 +202,9 @@ Behavior worth knowing:
 - **Model discovery:** the menu is built at runtime from `LOCAL_LLM_MODEL_DIR` by reading GGUF headers only (`scripts/gguf_info.py`; see the roster with `./scripts/list_models.sh`). No hardcoded model list — any GGUF you place there is offered, split shards included. `LLM_MODEL` accepts a menu number, a case-insensitive substring of name/alias/path, or a GGUF file path; when a substring matches several quantizations of the same model, the largest file wins.
 - **Already-running guard:** refuses to start if a `llama-server` exists (prints its PID).
 - **VRAM-free wait:** 23+ GB frees slowly after a stop; the script waits (up to 180 s, `LLM_VRAM_WAIT`) instead of aborting with "failed to fit params".
-- **Health check:** waits for `/health`, then prints the confirmed `n_ctx` from `/props`.
-- **Warmup ping:** right after the health check the launcher sends one tiny completion (1 token) to prime the decode path (MTP draft state, sampling buffers); failure is non-fatal and the entry is too small to evict a meaningful prompt cache.
-- **Live metrics line:** decode tok/s, prompt tok/s, speculation acceptance %, ctx peak, VRAM, busy slots (`LLM_MONITOR=0` to disable).
+- **Offload:** the default full-card target uses llama.cpp auto-fit, which may place layers in system RAM. Smaller VRAM targets use an estimated fixed layer count; they are not hard memory limits. Reduce `LLM_CTX` if the chosen context still does not fit.
 - **Maxspeed micro-batch:** `maxspeed` passes `--ubatch-size ${LLM_MTP_UBATCH:-512}` (raised from 256 on 2026-12-25 for faster prefill; ubatch affects prompt processing only, not decode). Lower to 256 if startup OOMs on tight VRAM.
-- **Vision:** `LLM_VISION=1` (or `LLM_MMPROJ=/path/to/mmproj-F16.gguf`) attaches the projector via `--mmproj`, so chat-completion requests may carry `image_url` content parts. The launcher looks for `mmproj-F16.gguf` next to the model file or in `MODEL_DIR` (prefers F16, then BF16, then any `mmproj-*.gguf`). Budget ~0.9 GB extra VRAM; on a tight 24 GB card pair it with a smaller context (`LLM_CTX=131072`) or `LLM_KV=baseline` if startup OOMs.
+- **Vision:** the launcher searches the model's dedicated directory for a projector; the shared `MODEL_DIR` projector is used only for the Qwen4 family. Use `LLM_MMPROJ=/path/to/compatible.gguf` to specify another projector, or `LLM_VISION=0` to disable automatic selection. Colocation alone does not guarantee compatibility. Budget additional VRAM and reduce `LLM_CTX` if needed.
 - **Foreground:** `Ctrl+C` stops cleanly; logs at `$LOCAL_LLM_LOG_DIR/llama-server{,-mtp,-ngram}.log` (`tail -f`).
 - Stop from anywhere: `pkill -TERM -f llama-server`.
 
@@ -216,7 +214,7 @@ llama-server \
     --model "$MODEL_DIR/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" \
     --alias "qwen4-35b-a3b,qwen4,coder-primary" \
     --host 0.0.0.0 --port 8080 \
-    -ngl 99 -c 262144 -np 1 \
+    -ngl auto --fit on -c 262144 -np 1 \
     -ctk q8_0 -ctv q8_0 -fa on \
     --cache-prompt --metrics
 ```
@@ -374,7 +372,7 @@ Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/
 | `error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'` | llama.cpp too old for Qwen4 — rebuild from current master (`scripts/install_llama_cpp.sh`) |
 | `failed to fit params` on restart | VRAM not freed yet — the launcher waits automatically; or `pkill -TERM -f llama-server` and retry |
 | `failed to process speculative batch` in MTP mode | F-002: draft ctx exhausted. With the patch it degrades gracefully; without it, rebuild patched or lower `LLAMA_MTP_DRAFT_CTX` (65536 → 32768) |
-| Server 503 right after start | Model still loading — `/health` returns non-200 until ready; the launcher polls for 120 s |
+| Server 503 right after start | Model still loading — `/health` returns non-200 until ready; wait for startup to finish |
 | First turn takes minutes | Normal: initial prefill of tool schemas + `.clinerules`. Follow-ups are cached. (If it regresses, check how many MCP servers are enabled — see `docs/agent-toolkit.md`.) |
 | Slow decode at >60k context | Expected: ~49–62 tok/s sustained at 63k–153k ctx (latency-bound, not thermal). Reduce context or checkpoint the session |
 | OOM at max-speed + 256k | q4_0 KV + MTP is tight on 24 GB; use `LLM_KV=baseline` for deep sessions (see `docs/performance/reports/`) |

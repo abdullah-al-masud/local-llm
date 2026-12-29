@@ -33,9 +33,11 @@ happen to represent image content.
 ## How our system handles it
 
 `start_server.sh` **auto-discovers** the mmproj: when a model is selected,
-the script searches for `mmproj-*.gguf` near the model (and in the downloads
-tree) and passes `--mmproj <path>` automatically. No per-model configuration
-needed — drop the mmproj next to the model and vision works.
+the script searches for `mmproj-*.gguf` in the model's dedicated directory.
+The shared model-directory projector is automatically used only for the Qwen4
+family. Use `LLM_MMPROJ=/path/to/compatible.gguf` for an explicit projector;
+`LLM_VISION=0` disables automatic selection. Verify compatibility: colocation
+alone does not guarantee a match.
 
 Not every downloaded model has a matching mmproj yet; the script simply
 runs text-only when none is found.
@@ -133,7 +135,6 @@ What they mean operationally:
 | Quantized mmproj (e.g. Q8) | saves a few hundred MB, slight grounding loss; F16 is the safe default |
 | Image sent but no mmproj loaded | API rejects or ignores image content depending on client |
 
-The script's auto-discovery searches for `mmproj-*.gguf` beside the model
-and in the downloads tree; dropping a matching mmproj next to a model is
-all that's needed for vision to activate
+The script searches a dedicated model directory and, for Qwen4, the shared
+model directory. A compatible colocated mmproj enables vision
 ([README features](../../README.md)).
