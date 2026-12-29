@@ -188,6 +188,41 @@ metrics from limited runs), `--num_fewshot` override, `--output_path DIR`
   `benchmarks/results/eval/qwen4-35b-a3b-…/` vs `…deepseek-r1…/` can be
   compared side by side.
 
+### 4.1 KV quality gate (Q3 — q4_0 vs q8_0)
+
+The live default speed profile (`maxspeed`) runs **q4_0 KV**; KV quantization
+is the only numerics change in the stack, so it needs a *measured* A/B gate,
+not a waiver (`scripts/eval/quality/kv_quality_gate.sh` + `kv_gate_compare.py`):
+
+**Procedure (one quiet window — each side needs a server restart):**
+
+```bash
+# 1. q8_0 side: restart the server on the baseline profile (kv=q8_0), then
+LLM_KV=baseline ./scripts/start_server.sh          # in your own terminal
+./scripts/eval/quality/kv_quality_gate.sh run q8_0 core
+#    -> benchmarks/results/eval/<tag>-kv-q8_0/<stamp>_kv-q8_0_core/
+# 2. q4_0 side: restart on maxspeed (kv=q4_0) and run again
+./scripts/eval/quality/kv_quality_gate.sh run q4_0 core
+# 3. Needle (long-context retrieval, speed harness):
+./scripts/eval/speed/benchmark.sh kv-q8_0 --long   # under each server config
+# 4. Verdict:
+./scripts/eval/quality/kv_quality_gate.sh compare \
+    benchmarks/results/eval/<tag>-kv-q4_0/<stamp>_kv-q4_0_core \
+    benchmarks/results/eval/<tag>-kv-q8_0/<stamp>_kv-q8_0_core --delta 0.02
+```
+
+- `run` preflights the **running server's** `-ctk` value (from its cmdline —
+  `/props` does not expose the KV type) and aborts on mismatch, so a bundle
+  can never be tagged with a KV type the server did not use.
+- `compare` prints per-task/per-metric deltas + stderr and exits 1 when any
+  shared metric exceeds `--delta` (default 0.02 absolute; symmetric — a
+  suspicious *improvement* fails too). Judge deltas against the printed
+  stderr: greedy tasks should show near-zero noise, but Q4 (two models with
+  non-reproducible greedy runs) says "small" is not "zero".
+- **Fallback if the gate fails:** `q8_0` KV @ 196k + MTP n2 (zero KV-quality
+  risk) — i.e. keep `maxspeed`'s speculation but pin `kv: q8_0` in
+  `settings.yaml speed_profiles.maxspeed`.
+
 ## 5. Environment details
 
 - Venv: `.venv-eval/` (Python 3.11) — `lm-eval[api]` (harness 0.4.14.dev0,
