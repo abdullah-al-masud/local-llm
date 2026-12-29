@@ -20,9 +20,10 @@
 #   ngram    = ngram-mod speculation, q8_0 KV (VRAM-neutral)
 # Safety merged too: already-running guard, VRAM-free wait, health check, logs.
 #
-# NOTE: maxspeed MTP at 256k is most reliable on llama.cpp b13200+. On b13185
-#   (installed) the MTP draft context OOMs at ~130k-token depth (F-002); use
-#   baseline for deep sessions or upgrade llama.cpp. See docs/performance/.
+# NOTE: installed llama.cpp is b13792 (source build, CUDA 11.8, F-002 patch
+#   applied): the MTP draft ctx is capped at 128k tokens (override with
+#   LLAMA_MTP_DRAFT_CTX) and requests past the cap degrade gracefully to
+#   baseline speed instead of dying. See patches/README.md and docs/details/.
 #
 # Env overrides (skip prompts / script it):
 #   LLM_MODEL=<n|substring|path>   model selection: menu number, case-insensitive
@@ -33,7 +34,7 @@
 #   LLM_KV=baseline|maxspeed|ngram  Qwen4 speed mode (default maxspeed)
 #   LLM_CTX=320k|512k|524288       context window: raw token count or shorthand
 #                                  (any Nk/Nm, e.g. 100k, 320k, 1m). Skips the
-#                                  interactive prompt (default when unset: 256k).
+#                                  interactive prompt (default depends on model).
 #   LLM_MTP_DRAFTS=2                MTP draft count
 #   LLM_MTP_UBATCH=512              prefill micro-batch size (maxspeed default)
 #   LLM_VISION=0                    disable vision (ON by default: attaches a
@@ -42,6 +43,11 @@
 #                                  inputs work — Qwen4-35B-A3B is natively
 #                                  multimodal; ~0.9 GB extra VRAM for F16)
 #   LLM_MMPROJ=/path/to/mmproj.gguf explicit projector path (overrides search)
+#   LLM_SLOTS=2                    concurrent request slots (-np N); the ctx
+#                                  window is split across slots (~ctx/N tokens
+#                                  each), total KV memory roughly unchanged
+#   LLM_DFLASH=0                   disable Muse-Glimmer DFlash speculation
+#                                  (auto-attaches dflash-*.gguf when present)
 #   LLM_DRY_RUN=1                   resolve selection + print config, don't launch
 # ==============================================================================
 set -euo pipefail
@@ -126,12 +132,8 @@ done
 echo ""
 
 if [ -z "${LLM_MODEL:-}" ] && [ "${DRY}" != "1" ] && [ -t 0 ]; then
-    if [ "${#MODEL_PATHS[@]}" -eq 1 ]; then
-        model_choice=1
-    else
-        read -rp "Choice [1-${#MODEL_PATHS[@]}, default: ${DEFAULT_CHOICE} (largest)]: " model_choice
-        model_choice="${model_choice:-${DEFAULT_CHOICE}}"
-    fi
+    read -rp "Choice [1-${#MODEL_PATHS[@]}, default: ${DEFAULT_CHOICE} (largest)]: " model_choice
+    model_choice="${model_choice:-${DEFAULT_CHOICE}}"
 else
     model_choice="${LLM_MODEL:-${DEFAULT_CHOICE}}"
     echo "[*] Model selection: ${model_choice}"
@@ -188,18 +190,19 @@ if [ -n "${LLM_MMPROJ:-}" ]; then
 fi
 if [ -z "${MMPROJ}" ] && [ "${LLM_VISION:-1}" = "1" ]; then
     _model_dir="$(dirname "${ACTIVE_MODEL}")"
-    for _pref in mmproj-F16.gguf mmproj-BF16.gguf; do
-        for _d in "${_model_dir}" "${MODEL_DIR}"; do
+    # Per-directory order (model dir first, then MODEL_DIR): F16 -> BF16 ->
+    # any mmproj-*.gguf. A stray mmproj in MODEL_DIR (e.g. Qwen4's root
+    # mmproj-F16.gguf) must NOT hijack another model's run — Muse-Glimmer
+    # ships mmproj-<model>-BF16.gguf next to its weights, which the exact-name
+    # prefs miss, so the per-dir glob fallback is what catches it.
+    for _d in "${_model_dir}" "${MODEL_DIR}"; do
+        for _pref in mmproj-F16.gguf mmproj-BF16.gguf; do
             if [ -f "${_d}/${_pref}" ]; then MMPROJ="${_d}/${_pref}"; break 2; fi
         done
-    done
-    if [ -z "${MMPROJ}" ]; then
-        for _d in "${_model_dir}" "${MODEL_DIR}"; do
-            for _f in "${_d}"/mmproj-*.gguf; do
-                if [ -f "${_f}" ]; then MMPROJ="${_f}"; break 2; fi
-            done
+        for _f in "${_d}"/mmproj-*.gguf; do
+            if [ -f "${_f}" ]; then MMPROJ="${_f}"; break 2; fi
         done
-    fi
+    done
     if [ -z "${MMPROJ}" ]; then
         echo "[!] Vision enabled but no mmproj-*.gguf found next to the model or in"
         echo "[!]   ${MODEL_DIR}. Continuing text-only. Download one with:"
@@ -223,27 +226,29 @@ fi
 if [ -n "${MODEL_CTX}" ] && [ "${MODEL_CTX}" -lt "${MAX_CTX}" ]; then
     MAX_CTX="${MODEL_CTX}"
 fi
-# ---- Context window selection: free-form Nk/Nm or raw tokens (default 256k) ----
-# LLM_CTX accepts a raw token count or a shorthand (e.g. 320k, 1m). When unset
-# and interactive, prompt for the exact value; non-tty / dry-run falls back to
-# 256k for Qwen4. The warning below still applies when it exceeds MODEL_CTX.
+# ---- Context window selection: free-form Nk/Nm or raw tokens ----
+# A blank choice preserves the existing model- and offload-dependent default.
 if [[ "${LLM_CTX:-}" =~ ^([0-9]+)[kK]$ ]]; then
     LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 ))
 elif [[ "${LLM_CTX:-}" =~ ^([0-9]+)[mM]$ ]]; then
     LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 * 1024 ))
 fi
-if [ -z "${LLM_CTX:-}" ] && [ "${IS_QWEN4}" = "1" ]; then
+if [ -z "${LLM_CTX:-}" ]; then
     if [ -t 0 ] && [ "${DRY}" != "1" ]; then
         echo ""
         echo "Context window size - enter any multiple of k (e.g. 100k, 200k, 320k),"
         echo "a multiple of m (e.g. 1m), or a raw token count."
-        echo "KV cache VRAM grows ~linearly with ctx: 256k measured ~23.7 GB total"
-        echo "with MTP+vision (fits a 24 GB card); beyond that use partial offload."
+        echo "KV cache VRAM grows ~linearly with context size."
+        if [ "${IS_QWEN4}" = "1" ]; then
+            echo "256k measured ~23.7 GB total with MTP+vision; beyond that use partial offload."
+            ctx_default="256k"
+        else
+            ctx_default="${MAX_CTX} tokens with full GPU offload, 16384 otherwise"
+        fi
         while :; do
-            read -rp "Context window [default: 256k]: " ctx_input
+            read -rp "Context window [default: ${ctx_default}]: " ctx_input
             ctx_input="${ctx_input//[[:space:]]/}"
             if [ -z "${ctx_input}" ]; then
-                LLM_CTX=262144
                 break
             elif [[ "${ctx_input}" =~ ^([0-9]+)[kK]$ ]]; then
                 LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 ))
@@ -258,9 +263,12 @@ if [ -z "${LLM_CTX:-}" ] && [ "${IS_QWEN4}" = "1" ]; then
                 echo "  Invalid '${ctx_input}'. Use e.g. 100k, 320k, 1m, or a raw token count."
             fi
         done
-    else
+    fi
+    if [ -z "${LLM_CTX:-}" ] && [ "${IS_QWEN4}" = "1" ]; then
         LLM_CTX=262144
     fi
+fi
+if [ -n "${LLM_CTX:-}" ]; then
     echo "[*] Context window: ${LLM_CTX} tokens."
 fi
 # LLM_CTX passes through even when it exceeds the model's detected cap:
@@ -273,12 +281,12 @@ if [[ "${LLM_CTX:-}" =~ ^[0-9]+$ ]] && [[ "${MODEL_CTX:-}" =~ ^[0-9]+$ ]] && [ "
     echo "[!]         quality may degrade past the trained range (RoPE extrapolation)."
     echo "[!]         Passing through (legitimate for YaRN-stretched GGUFs)."
 fi
-# Effective ctx honors LLM_CTX (same precedence as the launch flag below).
-EFFECTIVE_CTX="${LLM_CTX:-${MAX_CTX}}"
-if [ -n "${MODEL_CTX}" ] && [ "${MODEL_CTX}" != "${EFFECTIVE_CTX}" ]; then
-    echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx ${EFFECTIVE_CTX} (model cap ${MODEL_CTX})"
+if [ -z "${LLM_CTX:-}" ]; then
+    echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx determined by GPU offload"
+elif [ -n "${MODEL_CTX}" ] && [ "${MODEL_CTX}" != "${LLM_CTX}" ]; then
+    echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx ${LLM_CTX} (model cap ${MODEL_CTX})"
 else
-    echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx ${EFFECTIVE_CTX}"
+    echo "[*] Selected: ${MODEL_NAME} [${MODEL_QUANT:-?}] ${MODEL_SIZE_GB} GB, ${TOTAL_LAYERS} blocks, ctx ${LLM_CTX}"
 fi
 
 # ---- Qwen4 speed mode: interactive prompt (skipped if LLM_KV set or non-tty) ----
@@ -289,7 +297,8 @@ if [ "${IS_QWEN4}" = "1" ]; then
         echo "  1) baseline  (q8_0 KV, no speculation)   - stable, ~120 tok/s"
         echo "  2) maxspeed  (MTP n2 + q4_0 KV + -bs)    - fastest, +24-61%*"
         echo "  3) ngram     (ngram-mod, q8_0 KV)        - VRAM-neutral"
-        echo "  *maxspeed MTP OOMs at ~130k depth on b13185 (F-002); use baseline for deep sessions."
+        echo "  *maxspeed MTP draft ctx caps at 128k (F-002 patch); deeper sessions"
+        echo "    automatically continue at baseline speed — no OOM, no dead request."
         read -rp "Speed mode [1-3, default: 2]: " speed_choice
         speed_choice="${speed_choice:-2}"
         case "${speed_choice}" in
@@ -323,11 +332,42 @@ if [ "${IS_QWEN4}" = "1" ]; then
             BS_ARGS=(-bs)
             LOG="${LOG_DIR}/llama-server-mtp.log"
             echo "[*] Qwen4 mode: MAX-SPEED (MTP n-max=${LLM_MTP_DRAFTS:-2}, ubatch=${LLM_MTP_UBATCH:-512}, q4_0 KV, -bs)."
-            echo "[*]   WARNING: MTP draft ctx OOMs at ~130k depth on b13185 (F-002)."
-            echo "[*]   baseline instead: re-run, pick mode 1, or set LLM_KV=baseline."
+            echo "[*]   NOTE: MTP draft ctx capped at 128k (LLAMA_MTP_DRAFT_CTX)."
+            echo "[*]   Past that depth the request continues at baseline speed"
+            echo "[*]   (F-002 patch guard) — or pick mode 1 for q8_0/no speculation."
             ;;
     esac
 fi
+
+# ---- Muse-Glimmer family: optional DFlash speculative decoding ----
+# Muse-Glimmer-1.5-30B ships an official DFlash draft model
+# (dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf, ~1.9 GB). When one is found next
+# to the target (or in MODEL_DIR) and LLM_DFLASH != 0, attach it:
+#   --model-draft <dflash gguf> --spec-type draft-dflash
+# Requires llama.cpp b13792+ (muse-glimmer arch + draft-dflash spec type).
+lf_muse=0
+case "${lf_model}" in
+    *muse-glimmer*|*muse_glimmer*) lf_muse=1 ;;
+esac
+if [ "${lf_muse}" = "1" ] && [ "${LLM_DFLASH:-1}" != "0" ]; then
+    _dft=""
+    for _d in "$(dirname "${ACTIVE_MODEL}")" "${MODEL_DIR}"; do
+        for _f in "${_d}"/dflash-*.gguf; do
+            if [ -f "${_f}" ]; then _dft="${_f}"; break 2; fi
+        done
+    done
+    if [ -n "${_dft}" ]; then
+        SPEC_ARGS+=(--model-draft "${_dft}")
+        SPEC_ARGS+=(--spec-type draft-dflash)
+        echo "[*] Muse mode: DFlash speculation enabled (draft: $(basename "${_dft}"))."
+        echo "[*]   Disable with LLM_DFLASH=0 if needed."
+    else
+        echo "[i] Muse-Glimmer detected but no dflash-*.gguf next to the model;"
+        echo "[i]   running without speculation. Download one with:"
+        echo "[i]   hf download unsloth/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --local-dir \"$(dirname "${ACTIVE_MODEL}")\""
+    fi
+fi
+unset lf_muse _dft _d _f
 
 # ---- 2. Dynamic VRAM Budget Calculator ----
 FREE_VRAM_MIB=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1 | tr -d ' ')
@@ -347,7 +387,7 @@ if [ "${FREE_VRAM_GB}" -lt "${DEFAULT_VRAM_GB}" ]; then
     echo "[!]   default may OOM while other processes hold VRAM. The launcher waits"
     echo "[!]   for VRAM to free before starting, or type a smaller number."
 fi
-if [ -z "${LLM_VRAM:-}" ] && [ "${DRY}" != "1" ]; then
+if [ -z "${LLM_VRAM:-}" ] && [ "${DRY}" != "1" ] && [ -t 0 ]; then
     read -rp "Target VRAM (GB) [default: ${DEFAULT_VRAM_GB}]: " TARGET_VRAM_GB
     TARGET_VRAM_GB="${TARGET_VRAM_GB:-$DEFAULT_VRAM_GB}"
 else
@@ -392,11 +432,24 @@ if [ "${CONTEXT_SIZE}" -gt 262144 ] && [ "${GPU_LAYERS}" -ge "${TOTAL_LAYERS}" ]
     echo "[i]   llama.cpp will fail at load and the real error will be shown below."
 fi
 
+# ---- Concurrent slots (LLM_SLOTS) ----
+# -np N lets N requests run in parallel (e.g. several VS Code windows, or an
+# RPi/edge client hitting the LAN endpoint). llama-server divides the context
+# window across the slots, so with N slots each concurrent request gets
+# ~CONTEXT_SIZE/N tokens; total KV memory is roughly unchanged but per-request
+# headroom shrinks. Default 1 (single slot, full ctx per request).
+SLOTS="${LLM_SLOTS:-1}"
+if [ "${SLOTS}" -gt 1 ]; then
+    echo "[i] LLM_SLOTS=${SLOTS}: ctx ${CONTEXT_SIZE} split across ${SLOTS} slots"
+    echo "[i]   (~$((CONTEXT_SIZE / SLOTS)) tokens per concurrent request)."
+fi
+
 echo "================================================================="
 echo "[*] Launching llama-server:"
 echo "    - Model:          ${ACTIVE_MODEL}"
 echo "    - GPU Layers:     ${GPU_LAYERS}"
 echo "    - Context Window: ${CONTEXT_SIZE} tokens"
+echo "    - Slots:          ${SLOTS} concurrent request slot(s)"
 echo "    - KV Cache:       ${KV}"
 echo "    - FlashAttention: Enabled"
 echo "    - Prompt Caching: Enabled"
@@ -404,6 +457,7 @@ if [ "${#SPEC_ARGS[@]}" -gt 0 ]; then echo "    - Speculation:    ${SPEC_ARGS[*]
 if [ "${#BS_ARGS[@]}" -gt 0 ]; then echo "    - GPU sampling:   -bs"; fi
 if [ -n "${MMPROJ}" ]; then echo "    - Vision:         ${MMPROJ}"; fi
 echo "    - Log:            ${LOG}"
+echo "    - Foreground:     keep this terminal open; Ctrl+C stops the server"
 echo "================================================================="
 
 if [ "${DRY}" = "1" ]; then
@@ -437,24 +491,56 @@ fi
 # Output is also saved to ${LOG} via tee. The old background+monitor mode was
 # removed: the metrics poller fought the server's own stdout for the terminal,
 # and llama-server already logs per-request throughput itself.
-llama-server \
-    --model "${ACTIVE_MODEL}" \
-    --alias "${MODEL_ALIAS},coder-primary" \
-    --host "${HOST}" \
-    --port "${PORT}" \
-    -ngl "${GPU_LAYERS}" \
-    -c "${CONTEXT_SIZE}" \
-    -np 1 \
-    -ctk "${KV}" \
-    -ctv "${KV}" \
-    -fa on \
-    ${BS_ARGS[@]+"${BS_ARGS[@]}"} \
-    --cache-prompt \
-    --metrics \
-    ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} \
-    ${MM_ARGS[@]+"${MM_ARGS[@]}"} \
-    2>&1 | tee "${LOG}"
-RC=${PIPESTATUS[0]}
+#
+# Intelligent offload fallback: the first attempt uses the requested -ngl. If
+# the load dies with a VRAM/OOM error, we retry once WITHOUT -ngl so
+# llama.cpp's built-in auto-fit (common_fit_params) picks the largest layer
+# count that fits in VRAM and keeps the remainder in system RAM. Set
+# LLM_NGL=auto to skip the pinned attempt and start in auto-fit directly.
+if [ "${LLM_NGL:-}" = "auto" ]; then
+    NGL_ARGS=()
+    echo "[*] LLM_NGL=auto: llama.cpp auto-fit will decide GPU layers."
+else
+    NGL_ARGS=(-ngl "${GPU_LAYERS}")
+fi
+
+launch_server() {
+    llama-server \
+        --model "${ACTIVE_MODEL}" \
+        --alias "${MODEL_ALIAS},coder-primary" \
+        --host "${HOST}" \
+        --port "${PORT}" \
+        ${NGL_ARGS[@]+"${NGL_ARGS[@]}"} \
+        -c "${CONTEXT_SIZE}" \
+        -np "${SLOTS}" \
+        -ctk "${KV}" \
+        -ctv "${KV}" \
+        -fa on \
+        ${BS_ARGS[@]+"${BS_ARGS[@]}"} \
+        --cache-prompt \
+        --metrics \
+        ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} \
+        ${MM_ARGS[@]+"${MM_ARGS[@]}"} \
+        2>&1 | tee "${LOG}"
+    return "${PIPESTATUS[0]}"
+}
+
+launch_server
+RC=$?
+
+# OOM auto-retry: only for VRAM-type failures on a pinned -ngl attempt, and
+# never after a user stop (130/143). The retry lets llama.cpp auto-fit layers.
+if [ "${RC}" -ne 0 ] && [ "${RC}" -ne 130 ] && [ "${RC}" -ne 143 ] \
+   && [ "${#NGL_ARGS[@]}" -gt 0 ] \
+   && grep -qaE 'out of memory|OOM|cuda.*(malloc|alloc).*fail|failed to allocate|GGML_ASSERT|CUDA error' "${LOG}" 2>/dev/null; then
+    echo "" >&2
+    echo "[!] Full offload (-ngl ${GPU_LAYERS}) failed with a VRAM error." >&2
+    echo "[!] Retrying WITHOUT -ngl: llama.cpp auto-fit will load as many" >&2
+    echo "[!] layers as fit in VRAM and keep the rest in system RAM." >&2
+    NGL_ARGS=()
+    launch_server
+    RC=$?
+fi
 
 if [ "${RC}" -eq 130 ] || [ "${RC}" -eq 143 ]; then
     echo "[*] llama-server stopped (Ctrl+C / SIGTERM). Log: ${LOG}"
