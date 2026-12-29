@@ -1,6 +1,6 @@
 # Local Agentic LLM Code Studio
 
-![Local Agentic LLM Code Studio — VS Code with Cline drives an OpenAI-compatible llama.cpp server serving Qwen4-35B, Qwen2.5-Coder-32B and DeepSeek-R1-Distill-32B with full GPU offload, backed by a hash-verified benchmark harness](assets/hero.svg)
+![Local Agentic LLM Code Studio — animated system flow: launcher and model discovery feed an OpenAI-compatible llama.cpp server on :8080 with full GPU offload (hybrid RAM overflow), serving agentic clients, with speed benchmarks, quality evals, and a results dashboard wired in](docs/details/assets/system-flow.gif)
 
 A reusable system architecture for running open-weight LLMs locally as a
 practical coding-assistant service: model download, inference server, agentic

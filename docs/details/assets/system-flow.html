@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local-LLM system — animated data flow</title>
+<style>
+  :root {
+    --bg: #10141c; --panel: #1a2130; --box: #232c3d; --boxline: #3d4a63;
+    --text: #e8edf5; --muted: #9aa7bd;
+    --control: #4a90d9; --discover: #2bb3a3; --api: #5cb85c;
+    --data: #e8a33d; --measure: #9b6fc3;
+  }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+  svg { width: 100%; height: auto; background: var(--panel);
+    border: 1px solid var(--boxline); border-radius: 10px; }
+  .box rect { fill: var(--box); stroke: var(--boxline); stroke-width: 1.5; rx: 8; }
+  .box .t { fill: var(--text); font-size: 15px; font-weight: 600; }
+  .box .s { fill: var(--muted); font-size: 11.5px; }
+  path.edge { fill: none; stroke-width: 2; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 14px;
+    font-size: 12.5px; color: var(--muted); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; }
+  .dotc { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  a { color: var(--control); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Local-LLM system — data flow (animated)</h1>
+  <p class="sub">Colored dots travel along each connection showing the direction of
+  flow. Static version: <a href="../README.md">docs/details/README.md</a>.
+  Open this file in any browser (GitHub will offer it as a download).</p>
+
+  <svg viewBox="0 0 1060 560" role="img" aria-label="Animated system flow diagram">
+    <defs>
+      <marker id="ar-control" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a90d9"/></marker>
+      <marker id="ar-discover" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2bb3a3"/></marker>
+      <marker id="ar-api" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5cb85c"/></marker>
+      <marker id="ar-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8a33d"/></marker>
+      <marker id="ar-measure" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9b6fc3"/></marker>
+    </defs>
+
+    <!-- edges (drawn first, under boxes) -->
+    <path id="e1"  class="edge" stroke="#4a90d9" marker-end="url(#ar-control)"  d="M 180 78 L 248 78"/>
+    <path id="e2"  class="edge" stroke="#2bb3a3" marker-end="url(#ar-discover)" d="M 355 114 L 355 188"/>
+    <path id="e3"  class="edge" stroke="#2bb3a3" marker-end="url(#ar-discover)" d="M 355 246 L 355 318"/>
+    <path id="e4"  class="edge" stroke="#4a90d9" marker-end="url(#ar-control)"  d="M 460 82 C 512 82 516 190 558 190"/>
+    <path id="e5"  class="edge" stroke="#5cb85c" marker-end="url(#ar-api)"      d="M 850 72 C 800 72 762 118 742 166"/>
+    <path id="e6"  class="edge" stroke="#e8a33d" marker-end="url(#ar-data)"     d="M 790 212 C 816 212 826 226 848 226"/>
+    <path id="e7"  class="edge" stroke="#e8a33d" stroke-dasharray="6 5" marker-end="url(#ar-data)" d="M 790 240 C 822 252 820 340 848 348"/>
+    <path id="e8"  class="edge" stroke="#4a90d9" marker-end="url(#ar-control)"  d="M 300 114 C 240 160 152 240 116 316"/>
+    <path id="e9"  class="edge" stroke="#9b6fc3" marker-end="url(#ar-measure)"  d="M 592 378 C 602 330 620 292 640 258"/>
+    <path id="e10" class="edge" stroke="#9b6fc3" marker-end="url(#ar-measure)"  d="M 478 495 C 398 468 420 282 556 236"/>
+    <path id="e11" class="edge" stroke="#9b6fc3" marker-end="url(#ar-measure)"  d="M 778 498 C 748 498 728 502 704 502"/>
+
+    <!-- boxes -->
+    <g class="box"><rect x="30"  y="50"  width="150" height="56" rx="8"/>
+      <text class="t" x="105" y="74"  text-anchor="middle">you</text>
+      <text class="s" x="105" y="92"  text-anchor="middle">(terminal)</text></g>
+
+    <g class="box"><rect x="250" y="50"  width="210" height="64" rx="8"/>
+      <text class="t" x="355" y="76"  text-anchor="middle">start_server.sh</text>
+      <text class="s" x="355" y="96"  text-anchor="middle">launcher + config (foreground)</text></g>
+
+    <g class="box"><rect x="250" y="190" width="210" height="56" rx="8"/>
+      <text class="t" x="355" y="214" text-anchor="middle">gguf_info.py</text>
+      <text class="s" x="355" y="232" text-anchor="middle">model discovery</text></g>
+
+    <g class="box"><rect x="250" y="320" width="210" height="64" rx="8"/>
+      <text class="t" x="355" y="346" text-anchor="middle">GGUF model files</text>
+      <text class="s" x="355" y="366" text-anchor="middle">downloads/ directory</text></g>
+
+    <g class="box"><rect x="560" y="170" width="230" height="84" rx="8"/>
+      <text class="t" x="675" y="202" text-anchor="middle">llama-server</text>
+      <text class="s" x="675" y="222" text-anchor="middle">llama.cpp engine</text>
+      <text class="s" x="675" y="238" text-anchor="middle">HTTP API on :8080</text></g>
+
+    <g class="box"><rect x="850" y="40"  width="180" height="64" rx="8"/>
+      <text class="t" x="940" y="66"  text-anchor="middle">clients / apps</text>
+      <text class="s" x="940" y="86"  text-anchor="middle">OpenAI-compatible API</text></g>
+
+    <g class="box"><rect x="850" y="190" width="180" height="72" rx="8"/>
+      <text class="t" x="940" y="218" text-anchor="middle">GPU (24 GB)</text>
+      <text class="s" x="940" y="238" text-anchor="middle">weights + KV cache</text>
+      <text class="s" x="940" y="253" text-anchor="middle">+ compute</text></g>
+
+    <g class="box"><rect x="850" y="320" width="180" height="64" rx="8"/>
+      <text class="t" x="940" y="346" text-anchor="middle">system RAM</text>
+      <text class="s" x="940" y="366" text-anchor="middle">overflow layers, mmap</text></g>
+
+    <g class="box"><rect x="30"  y="320" width="170" height="56" rx="8"/>
+      <text class="t" x="115" y="344" text-anchor="middle">logs</text>
+      <text class="s" x="115" y="362" text-anchor="middle">~/llama-server-mtp.log</text></g>
+
+    <g class="box"><rect x="480" y="380" width="220" height="64" rx="8"/>
+      <text class="t" x="590" y="406" text-anchor="middle">speed benchmarks</text>
+      <text class="s" x="590" y="426" text-anchor="middle">bench_llm.py, benchmark_all.sh</text></g>
+
+    <g class="box"><rect x="480" y="470" width="220" height="64" rx="8"/>
+      <text class="t" x="590" y="496" text-anchor="middle">quality evals</text>
+      <text class="s" x="590" y="516" text-anchor="middle">eval_quality.sh, LiveCodeBench</text></g>
+
+    <g class="box"><rect x="780" y="470" width="200" height="56" rx="8"/>
+      <text class="t" x="880" y="494" text-anchor="middle">eval dashboard</text>
+      <text class="s" x="880" y="512" text-anchor="middle">results viewer (:8501)</text></g>
+
+    <!-- dot layer (populated by script) -->
+    <g id="dots"></g>
+  </svg>
+
+  <div class="legend">
+    <span class="chip"><span class="dotc" style="background:#4a90d9"></span> launch / control</span>
+    <span class="chip"><span class="dotc" style="background:#2bb3a3"></span> model discovery</span>
+    <span class="chip"><span class="dotc" style="background:#5cb85c"></span> API requests</span>
+    <span class="chip"><span class="dotc" style="background:#e8a33d"></span> compute / memory data (dashed = hybrid overflow)</span>
+    <span class="chip"><span class="dotc" style="background:#9b6fc3"></span> benchmarks / evals</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  var SPEED = 55;           // px per second along an edge (slowed for readability)
+  var GAP = 160;            // px between dots on the same edge
+  var R = 4.5;              // dot radius
+  var COLORS = { e1:"#4a90d9", e2:"#2bb3a3", e3:"#2bb3a3", e4:"#4a90d9",
+                 e5:"#5cb85c", e6:"#e8a33d", e7:"#e8a33d", e8:"#4a90d9",
+                 e9:"#9b6fc3", e10:"#9b6fc3", e11:"#9b6fc3" };
+  var svgns = "http://www.w3.org/2000/svg";
+  var layer = document.getElementById("dots");
+  var reduce = window.matchMedia &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  var tracks = [];
+  ["e1","e2","e3","e4","e5","e6","e7","e8","e9","e10","e11"].forEach(function (id) {
+    var path = document.getElementById(id);
+    var len = path.getTotalLength();
+    var period = len / SPEED;                    // seconds for one traversal
+    var count = Math.max(1, Math.round(len / GAP));
+    var dots = [];
+    for (var i = 0; i < count; i++) {
+      var c = document.createElementNS(svgns, "circle");
+      c.setAttribute("r", R);
+      c.setAttribute("fill", COLORS[id]);
+      c.setAttribute("opacity", "0.9");
+      layer.appendChild(c);
+      dots.push({ el: c, phase: i / count });
+    }
+    tracks.push({ path: path, len: len, period: period, dots: dots });
+  });
+
+  // Render one deterministic frame at time `ms` (used by rAF loop and by
+  // the GIF frame-capture hook window.__renderAt).
+  function renderAt(ms) {
+    tracks.forEach(function (t) {
+      var local = (ms / 1000 / t.period) % 1;
+      for (var i = 0; i < t.dots.length; i++) {
+        var d = t.dots[i];
+        var q = (local + d.phase) % 1;
+        var pt = t.path.getPointAtLength(q * t.len);
+        d.el.setAttribute("cx", pt.x);
+        d.el.setAttribute("cy", pt.y);
+        // fade near the ends so dots appear/disappear smoothly
+        var edge = Math.min(q, 1 - q);
+        d.el.setAttribute("opacity", edge < 0.04 ? (edge / 0.04) * 0.9 : 0.9);
+      }
+    });
+  }
+  window.__renderAt = renderAt;   // frame-capture hook (GIF generation)
+
+  if (reduce) {
+    renderAt(0);
+    return;
+  }
+
+  var t0 = null;
+  function frame(ts) {
+    if (t0 === null) t0 = ts;
+    renderAt(ts - t0);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
