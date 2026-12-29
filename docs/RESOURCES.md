@@ -14,7 +14,7 @@ weights are downloaded to `$LOCAL_LLM_MODEL_DIR` by `scripts/download_models.sh`
 | `unsloth/Qwen4-35B-A3B-GGUF` | https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF | **Primary model.** UD-IQ4_XS (2 shards, ~30 GB) flagship; UD-IQ3_S fallback |
 | `Qwen/Qwen4` | https://huggingface.co/Qwen/Qwen4 | Official weights & tech report (local clone: `repos/Qwen4`) |
 | `Qwen/Qwen2.5-Coder-32B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct-GGUF | Dense daily-driver agent (Q4_K_M) |
-| `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF | Tab-autocomplete sidecar (Q8_0, FIM) |
+| `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF | Small/fast model (Q8_0, FIM) |
 | `unsloth/DeepSeek-R1-Distill-Qwen-32B-GGUF` | https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-32B-GGUF | Deep-reasoning model (Q4_K_M) |
 
 ## 2. Inference engine & tooling

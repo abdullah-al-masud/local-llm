@@ -42,7 +42,7 @@ harness (v0.4.14.dev0, 221 task dirs).
 - `gpqa_diamond_*` — `Idavidrein/gpqa` is a **gated** HF dataset (verified
   2026-12-22: `DatasetNotFoundError: gated dataset`). Needs `HF_TOKEN` + gate
   acceptance at https://huggingface.co/datasets/Idavidrein/gpqa, then add it
-  back to `TIER_FRONTIER` in `scripts/eval_quality.sh`.
+  back to `TIER_FRONTIER` in `scripts/eval/quality/eval_quality.sh`.
 - `tau2-bench`, `swe-bench`, `terminal-bench`, agentic/
   tool-use evals — **not in lm-eval at all** (verified against the 0.4.13
   task registry); they are separate harnesses. SWE-bench/τ²/Terminal-Bench
@@ -57,17 +57,17 @@ harness (v0.4.14.dev0, 221 task dirs).
 
 ```bash
 # Smoke (fast, ~1 min; validates the whole pipeline):
-scripts/eval_quality.sh smoke
+scripts/eval/quality/eval_quality.sh smoke
 
 # Core gate (code + reasoning, the numbers you A/B across engine changes):
-scripts/eval_quality.sh core
+scripts/eval/quality/eval_quality.sh core
 
 # Frontier tier (AIME 2025 + MMLU-Pro + IFEval — the benchmarks frontier
 # labs report; ~12.6k items, expect many hours at concurrency 2):
-scripts/eval_quality.sh frontier
+scripts/eval/quality/eval_quality.sh frontier
 
 # Full suite (adds knowledge + instruction following):
-scripts/eval_quality.sh full
+scripts/eval/quality/eval_quality.sh full
 ```
 
 > **Cache-protection guard:** `eval_quality.sh` and `eval_livecodebench.sh`
@@ -151,7 +151,7 @@ metrics from limited runs), `--num_fewshot` override, `--output_path DIR`
 ## 4. Using results as a quality gate
 
 - **A/B protocol:** for any engine change (KV quant, MTP speculation,
-  llama.cpp rebuild), run `scripts/eval_quality.sh core` with the same
+  llama.cpp rebuild), run `scripts/eval/quality/eval_quality.sh core` with the same
   server config as the speed benchmark, then diff the JSONs
   (`results_*.json` → `groups.<task>.filters.<filter>.exact_match,strict-match`
   / `pass_1`). Greedy decoding means zero run-to-run noise for the *same*
@@ -198,7 +198,7 @@ upstream harness:
   .venv-lcb/bin/pip install datasets==3.5.0 openai pebble 'anthropic<0.26' torch --index-url https://download.pytorch.org/whl/cpu
   .venv-lcb/bin/pip install -e repos/LiveCodeBench --no-deps
   ```
-- Wrapper: `scripts/eval_livecodebench.sh` — talks to the live llama-server
+- Wrapper: `scripts/eval/quality/eval_livecodebench.sh` — talks to the live llama-server
   (`:8080`, alias `coder-primary`) through the OpenAI SDK
   (`OPENAI_BASE_URL=http://127.0.0.1:8080/v1`, `OPENAI_KEY=EMPTY`), generates
   solutions, then executes them against public+private tests with LCB's
@@ -206,9 +206,9 @@ upstream harness:
   `benchmarks/results/livecodebench/<model-tag>/<timestamp>_<mode>_<release>/`.
 
 ```bash
-scripts/eval_livecodebench.sh smoke                    # 15 problems (pipeline check, ~2 min)
-scripts/eval_livecodebench.sh full                     # whole release (release_latest = v1..v6)
-scripts/eval_livecodebench.sh full --release_version release_v1   # extra args pass through
+scripts/eval/quality/eval_livecodebench.sh smoke                    # 15 problems (pipeline check, ~2 min)
+scripts/eval/quality/eval_livecodebench.sh full                     # whole release (release_latest = v1..v6)
+scripts/eval/quality/eval_livecodebench.sh full --release_version release_v1   # extra args pass through
 ```
 
 **Key facts / limitations (validated 2026-12-22):**
@@ -217,7 +217,7 @@ scripts/eval_livecodebench.sh full --release_version release_v1   # extra args p
   problem gets a single sample → this is **pass@1 from one sample**, not the
   LCB leaderboard protocol (which uses n up to 10+ for unbiased pass@k
   estimates). Treat numbers as a rough internal signal, not leaderboard-grade.
-- `scripts/lcb_local_entry.py` registers the local model in LCB's
+- `scripts/eval/quality/lcb_local_entry.py` registers the local model in LCB's
   `LanguageModelStore` (upstream only knows cloud models) with `OpenAIChat`
   style → `OpenAIRunner`.
 - The runner must execute with CWD = `repos/LiveCodeBench/` (few-shot prompt
@@ -244,12 +244,12 @@ scripts/eval_livecodebench.sh full --release_version release_v1   # extra args p
 
 ## 7. Eval dashboard (GUI)
 
-`scripts/eval_dashboard.py` (+ launcher `scripts/eval_dashboard.sh`) is a
+`scripts/eval/eval_dashboard.py` (+ launcher `scripts/eval/eval_dashboard.sh`) is a
 Streamlit app that wraps the CLI harnesses from §1–§6 behind a browser UI:
 
 ```bash
-./scripts/eval_dashboard.sh            # http://127.0.0.1:8501
-DASH_PORT=9000 DASH_BROWSER=1 ./scripts/eval_dashboard.sh
+./scripts/eval/eval_dashboard.sh            # http://127.0.0.1:8501
+DASH_PORT=9000 DASH_BROWSER=1 ./scripts/eval/eval_dashboard.sh
 ```
 
 The launcher creates `.venv-dash/` (Python 3.11 + `streamlit` + `requests`,
@@ -267,8 +267,8 @@ gitignored via `.venv-*/`) on first run, then serves the UI headless on
 - **▶ Queue runs** — jobs are appended to a file-backed queue
   (`/tmp/eval-dashboard/jobs.json`, override `EVAL_DASH_STATE`) and executed
   **sequentially** by a daemon thread inside the Streamlit process. Each job
-  delegates to the existing wrappers (`scripts/eval_quality.sh custom`,
-  `scripts/eval_livecodebench.sh`) so result layout, tokenizer handling and
+  delegates to the existing wrappers (`scripts/eval/quality/eval_quality.sh custom`,
+  `scripts/eval/quality/eval_livecodebench.sh`) so result layout, tokenizer handling and
   preflight checks stay identical to CLI usage.
 - **Runs tab** — live progress bars parsed from each job's log tail
   (tqdm-style `N/M` fractions), log tail view, cancel button, and status

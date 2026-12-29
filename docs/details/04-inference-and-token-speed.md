@@ -101,7 +101,7 @@ even with unchanged settings — visible in your logs as `tg` dropping from
 
 ## 5. How we measure speed
 
-`scripts/bench_llm.py` (and `benchmark_all.sh` fleet-wide) sends
+`scripts/eval/speed/bench_llm.py` (and `benchmark_all.sh` fleet-wide) sends
 standardized prompts to the server and reports:
 
 | Metric | Meaning | Phase |

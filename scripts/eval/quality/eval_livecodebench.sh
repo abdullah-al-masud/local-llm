@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/eval_livecodebench.sh
+# scripts/eval/quality/eval_livecodebench.sh
 # ==============================================================================
 # LiveCodeBench (LCB) quality evaluation against the LIVE llama-server
 # (:8080, OpenAI-compatible /v1/chat/completions). Complements
@@ -15,9 +15,9 @@
 #   3. Copies the result JSONs into benchmarks/results/livecodebench/<tag>/.
 #
 # Usage:
-#   ./scripts/eval_livecodebench.sh smoke     # 15 problems (pipeline check)
-#   ./scripts/eval_livecodebench.sh full      # whole release (default)
-#   ./scripts/eval_livecodebench.sh full --release_version release_v1
+#   ./scripts/eval/quality/eval_livecodebench.sh smoke     # 15 problems (pipeline check)
+#   ./scripts/eval/quality/eval_livecodebench.sh full      # whole release (default)
+#   ./scripts/eval/quality/eval_livecodebench.sh full --release_version release_v1
 #   Any extra args are passed through to lcb_runner.runner.main.
 #
 # Env:
@@ -137,7 +137,7 @@ echo "Results (upstream): ${LCB_REPO}/output/"
 OPENAI_KEY="EMPTY" \
 OPENAI_BASE_URL="http://127.0.0.1:${PORT}/v1" \
 LCB_MODEL="${MODEL}" \
-"${LCB_PY}" "${REPO_ROOT}/scripts/lcb_local_entry.py" \
+"${LCB_PY}" "${SCRIPT_DIR}/lcb_local_entry.py" \
   --model "${MODEL}" \
   --scenario codegeneration \
   --release_version "${RELEASE}" \

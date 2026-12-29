@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# scripts/bench_llm.py
+# scripts/eval/speed/bench_llm.py
 """Measurement & accuracy guardrail harness for llama-server (Task 1).
 
 Measures decode tok/s, TTFT, prefill tok/s, VRAM, and greedy output hashes
@@ -9,10 +9,10 @@ without noise (see RESEARCH_INFERENCE_SPEEDUPS.md, thc1006 audit lessons).
 Python 3.8+, stdlib only.
 
 Usage:
-  python3 scripts/bench_llm.py --tag baseline            # run suite, save JSON
-  python3 scripts/bench_llm.py --tag mtp --long          # include long-ctx suite
-  python3 scripts/bench_llm.py --compare a.json b.json   # diff two runs
-  python3 scripts/bench_llm.py --report [DIR]            # cross-run/model tables
+  python3 scripts/eval/speed/bench_llm.py --tag baseline            # run suite, save JSON
+  python3 scripts/eval/speed/bench_llm.py --tag mtp --long          # include long-ctx suite
+  python3 scripts/eval/speed/bench_llm.py --compare a.json b.json   # diff two runs
+  python3 scripts/eval/speed/bench_llm.py --report [DIR]            # cross-run/model tables
 
 Metric notes (cross-checked against upstream llama.cpp server-common.cpp and
 tools/server/bench/speed-bench/speed_bench.py):
@@ -36,7 +36,7 @@ import time
 import urllib.request
 from datetime import datetime
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 DEFAULT_RESULTS_DIR = os.path.join(REPO_ROOT, "benchmarks", "results")
 
 

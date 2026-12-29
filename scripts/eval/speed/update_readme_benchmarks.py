@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# scripts/update_readme_benchmarks.py
+# scripts/eval/speed/update_readme_benchmarks.py
 """Sync the presentation benchmark CSV into README.md as a Markdown table.
 
 Reads the README-friendly CSV written by `bench_summary.py --presentation`
@@ -15,17 +15,17 @@ Idempotent: if the README already matches, nothing is written.
 Python 3.8+, stdlib only (same convention as bench_llm.py / bench_summary.py).
 
 Usage:
-  python3 scripts/update_readme_benchmarks.py            # sync README.md
-  python3 scripts/update_readme_benchmarks.py --check    # dry run; exit 1 if
+  python3 scripts/eval/speed/update_readme_benchmarks.py            # sync README.md
+  python3 scripts/eval/speed/update_readme_benchmarks.py --check    # dry run; exit 1 if
                                                          # the README would change
-  python3 scripts/update_readme_benchmarks.py my.csv --readme docs/x.md
+  python3 scripts/eval/speed/update_readme_benchmarks.py my.csv --readme docs/x.md
 """
 import argparse
 import csv
 import os
 import sys
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 DEFAULT_CSV = os.path.join(REPO_ROOT, "benchmarks", "results",
                            "benchmark_summary_presentation.csv")
 DEFAULT_README = os.path.join(REPO_ROOT, "README.md")
@@ -53,10 +53,10 @@ def build_block(header, rows):
         "",
         "> Generated from `benchmarks/results/"
         "benchmark_summary_presentation.csv` by "
-        "`scripts/update_readme_benchmarks.py` — do not edit between the "
+        "`scripts/eval/speed/update_readme_benchmarks.py` — do not edit between the "
         "markers; refresh with "
         "`python3 scripts/bench_summary.py --presentation && "
-        "python3 scripts/update_readme_benchmarks.py`.",
+        "python3 scripts/eval/speed/update_readme_benchmarks.py`.",
         "",
         END_MARKER,
     ]

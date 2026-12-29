@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# scripts/eval_dashboard.sh
+# scripts/eval/eval_dashboard.sh
 # ==============================================================================
-# Launcher for the Streamlit eval dashboard (scripts/eval_dashboard.py).
+# Launcher for the Streamlit eval dashboard (scripts/eval/eval_dashboard.py).
 # Creates .venv-dash (streamlit + requests) on first run, then serves the UI:
 # select local models + benchmarks, queue eval runs, watch live progress,
 # and browse saved results under benchmarks/results/.
 #
 # Usage:
-#   ./scripts/eval_dashboard.sh                  # http://127.0.0.1:8501
-#   DASH_PORT=9000 ./scripts/eval_dashboard.sh  # custom port
-#   DASH_BROWSER=1 ./scripts/eval_dashboard.sh # auto-open a browser window
+#   ./scripts/eval/eval_dashboard.sh                  # http://127.0.0.1:8501
+#   DASH_PORT=9000 ./scripts/eval/eval_dashboard.sh  # custom port
+#   DASH_BROWSER=1 ./scripts/eval/eval_dashboard.sh # auto-open a browser window
 #
 # Env:
 #   DASH_PORT        UI port            (default 8501)

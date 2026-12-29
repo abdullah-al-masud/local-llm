@@ -58,7 +58,7 @@ then, not before.
 | `dilab-zju/self-speculative-decoding` | SKIP | Exists (ACL'24, 231★); research code, Llama-only (`modeling_llama.py`), per-model skip-layer Bayesian search; decode-only, no engine integration |
 | `lucidrains/speculative-decoding` | SKIP | Exists (307★); exploratory PyTorch research (early-exit, ProphetNet); not production, no serving-engine integration |
 | `NVIDIA/kvpress` | SKIP | Exists (1.3k★); KV-cache compression **research/benchmark lib for HF transformers**; not a serving integration; we already run q4_0 KV in llama.cpp |
-| `NVIDIA/GenAI-Perf` | SKIP | **URL dead (404)**; was Triton/TRT-LLM/vLLM benchmarking anyway; `scripts/bench_llm.py` + bench JSONs already cover our harness |
+| `NVIDIA/GenAI-Perf` | SKIP | **URL dead (404)**; was Triton/TRT-LLM/vLLM benchmarking anyway; `scripts/eval/speed/bench_llm.py` + bench JSONs already cover our harness |
 | `PygmalionAI/aphrodite-engine` (→ `dphnAI/sonar`) | SKIP | Repo renamed; vLLM-based engine (continuous batching, prefix caching, MTP/EAGLE spec-dec) for Dolphin/Pygmalion roleplay serving; same migration class as vLLM/SGLang, no unique single-stream TTFT win |
 | `LostRuins/koboldcpp` | SKIP | Verified: **fork of llama.cpp** + KoboldAI UI single-file wrapper; no inference feature beyond our tuned patched build |
 | `turboderp/exllamav2` | SKIP | Verified: **archived** — "Development continues on ExLlamaV3"; exllamav3 is already SHORTLIST in the 2026-12-16 triage (and that's a decode-speed play, not TTFT) |

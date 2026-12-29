@@ -58,7 +58,7 @@ one JSON per benchmark run. Research foundation: [`../../RESEARCH_INFERENCE_SPEE
 2. **Failures get a number** (`F-001`, `F-002`, …) in `FAILURES.md` and are
    *always* logged with the raw evidence (log excerpt), root cause, and status
    (`RESOLVED` / `MITIGATED` / `OPEN` / `WONTFIX`). Never silently fix a failure.
-3. **Benchmark every claim.** Use `scripts/bench_llm.py` (A/B harness) +
+3. **Benchmark every claim.** Use `scripts/eval/speed/bench_llm.py` (A/B harness) +
    [`sudoingX/qwen4-35b-mtp`](https://github.com/sudoingX/qwen4-35b-mtp) `probe.py` (MTP acceptance; optional clone via `scripts/clone_reference_repos.sh`). Tag runs descriptively
    (`--tag maxspeed`), save the JSON, and `--compare` against the baseline.
    Record VRAM and build version with every run.
@@ -84,24 +84,24 @@ LLM_MODEL=Qwen4 LLM_KV=baseline ./scripts/start_server.sh  # BASELINE: q8_0, no 
 LLM_MODEL=Qwen4 LLM_KV=ngram ./scripts/start_server.sh     # ngram-mod speculation (VRAM-neutral)
 
 # --- measure ---
-python3 scripts/bench_llm.py --tag <name>            # A/B suite -> benchmarks/results/
-python3 scripts/bench_llm.py --compare A.json B.json # diff two runs (decode t/s, TTFT, hashes)
+python3 scripts/eval/speed/bench_llm.py --tag <name>            # A/B suite -> benchmarks/results/
+python3 scripts/eval/speed/bench_llm.py --compare A.json B.json # diff two runs (decode t/s, TTFT, hashes)
 python3 <qwen4-35b-mtp>/probe.py --runs 3          # MTP acceptance (clone: scripts/clone_reference_repos.sh)
 
 # --- batch benchmark + README sync ---
-./scripts/benchmark.sh <tag> [--long]               # single A/B run (health-check + cache-protection guard)
-./scripts/benchmark.sh report                       # pivot saved runs; `compare A.json B.json` diffs two
-./scripts/benchmark_all.sh --all                     # bench every discovered model (own server each; refuses while one runs)
-python3 scripts/bench_summary.py --presentation      # combined comparison CSV (source for the README run table)
-python3 scripts/update_readme_benchmarks.py          # sync the README benchmark table from that CSV
+./scripts/eval/speed/benchmark.sh <tag> [--long]               # single A/B run (health-check + cache-protection guard)
+./scripts/eval/speed/benchmark.sh report                       # pivot saved runs; `compare A.json B.json` diffs two
+./scripts/eval/speed/benchmark_all.sh --all                     # bench every discovered model (own server each; refuses while one runs)
+python3 scripts/eval/speed/bench_summary.py --presentation      # combined comparison CSV (source for the README run table)
+python3 scripts/eval/speed/update_readme_benchmarks.py          # sync the README benchmark table from that CSV
 
 # --- quality evaluation (lm-eval + LiveCodeBench; see docs/EVALUATION.md) ---
-./scripts/eval_quality.sh smoke --limit 5            # ~1 min gsm8k sanity check
-./scripts/eval_quality.sh core                       # humaneval+ mbpp gsm8k (hours; run in background)
-./scripts/eval_quality.sh frontier                   # aime25 mmlu_pro ifeval (many hours)
-./scripts/eval_quality.sh full                       # + mmlu ifeval (longer still)
-./scripts/eval_livecodebench.sh smoke|full           # LiveCodeBench (own harness; .venv-lcb)
-./scripts/eval_dashboard.sh                          # Streamlit UI for queueing/tracking evals (:8501)
+./scripts/eval/quality/eval_quality.sh smoke --limit 5            # ~1 min gsm8k sanity check
+./scripts/eval/quality/eval_quality.sh core                       # humaneval+ mbpp gsm8k (hours; run in background)
+./scripts/eval/quality/eval_quality.sh frontier                   # aime25 mmlu_pro ifeval (many hours)
+./scripts/eval/quality/eval_quality.sh full                       # + mmlu ifeval (longer still)
+./scripts/eval/quality/eval_livecodebench.sh smoke|full           # LiveCodeBench (own harness; .venv-lcb)
+./scripts/eval/eval_dashboard.sh                          # Streamlit UI for queueing/tracking evals (:8501)
 
 # --- manage the live server ---
 pgrep -af llama-server                  # is it running? with what flags?

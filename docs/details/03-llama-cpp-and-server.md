@@ -144,9 +144,8 @@ llama-server is not "one request at a time". Its runtime concepts:
 
 - **Slots**: each concurrent sequence gets a slot with its own context
   window and KV region (`n_ctx_slot` in logs). Your single-user setup runs
-  one active slot; the autocomplete sidecar is a *separate server* on
-  :8081 precisely to avoid churning the main slot's cache
-  ([README features](../../README.md)).
+  one active slot on the single :8080 server — unrelated side servers would
+  churn the main slot's cache, so everything goes through the one launcher.
 - **Slot selection by LCP similarity**: on a new request, the server picks
   the slot whose cached prefix shares the longest common prefix (LCP) with
   the new prompt — log line `selected slot by LCP similarity, f_sim_best

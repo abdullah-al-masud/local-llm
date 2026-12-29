@@ -18,10 +18,9 @@
 6. [Phase 4: Launch & operate the inference server](#6-phase-4-launch--operate-the-inference-server)
 7. [Phase 5: Editor & agent client setup](#7-phase-5-editor--agent-client-setup)
 8. [Phase 6: Install the .clinerules framework](#8-phase-6-install-the-clinerules-framework)
-9. [Phase 7: Autocomplete sidecar (optional)](#9-phase-7-autocomplete-sidecar-optional)
-10. [Phase 8: systemd background service (optional)](#10-phase-8-systemd-background-service-optional)
-11. [Phase 9: Benchmarking & performance tracking](#11-phase-9-benchmarking--performance-tracking)
-12. [Phase 10: Troubleshooting](#12-phase-10-troubleshooting)
+9. [Phase 7: systemd background service (optional)](#9-phase-7-systemd-background-service-optional)
+10. [Phase 8: Benchmarking & performance tracking](#10-phase-8-benchmarking--performance-tracking)
+11. [Phase 9: Troubleshooting](#11-phase-9-troubleshooting)
 
 ---
 
@@ -165,7 +164,7 @@ Interactive menu (`./scripts/download_models.sh`) offers:
 | 1 | All models (full roster bundle) | ~71 GB | Everything below |
 | 2 | Qwen2.5-Coder-32B Q4_K_M | ~19.8 GB | Dense daily-driver agent |
 | 3 | DeepSeek-R1-Distill-Qwen-32B Q4_K_M | ~19.8 GB | Deep reasoning (`<think>` tokens) |
-| 4 | Qwen2.5-Coder-1.5B Q8_0 | ~1.8 GB | Tab-autocomplete sidecar |
+| 4 | Qwen2.5-Coder-1.5B Q8_0 | ~1.8 GB | Small/fast model for quick tests |
 | 5 | **Qwen4-35B-A3B UD-IQ4_XS** | **~29.8 GB** | **Flagship (recommended)** |
 | 6 | Qwen4-35B-A3B UD-IQ3_S | ~27.8 GB | Fallback 3-bit |
 
@@ -277,31 +276,7 @@ fetches the upstream sources under gitignored `repos/`.
 
 ---
 
-## 9. Phase 7: Autocomplete sidecar (optional)
-
-**Do you need a separate model for autocomplete?** Yes — deliberately. Tab
-completion fires on every keystroke and needs sub-100ms latency plus
-fill-in-the-middle (FIM) training; the 35B agent model offers neither, and
-serving autocomplete from it would also churn the prompt cache that makes
-agent loops fast. A small dedicated FIM model solves all three.
-
-A second small server provides fill-in-the-middle tab autocomplete without
-touching the main model's context. It is **strictly opt-in**: nothing in the
-launcher (`start_server.sh`) or the systemd unit ever starts it, so if you
-never run the script below, no autocomplete model runs in the background.
-
-```bash
-./scripts/download_models.sh          # option 4: Qwen2.5-Coder-1.5B Q8_0 (~1.8 GB)
-./scripts/start_autocomplete_server.sh   # serves :8081, alias autocomplete-model
-```
-VRAM note: 1.5B Q8_0 + `-ngl 99 -c 4096` uses ~2–3 GB. Run it alongside the
-main server only if you have headroom (e.g. main model at fewer layers), or on
-a second GPU. Any FIM-capable editor client can consume it (base URL
-`http://127.0.0.1:8081/v1`, model alias `autocomplete-model`).
-
----
-
-## 10. Phase 8: systemd background service (optional)
+## 9. Phase 7: systemd background service (optional)
 
 For boot-time auto-start instead of manual launches:
 
@@ -320,16 +295,16 @@ speed-mode menu and live metrics.
 
 ---
 
-## 11. Phase 9: Benchmarking & performance tracking
+## 10. Phase 8: Benchmarking & performance tracking
 
 ```bash
-python3 scripts/bench_llm.py --tag baseline          # A/B suite -> benchmarks/results/*.json
-python3 scripts/bench_llm.py --tag mtp --long        # include long-context suite
-python3 scripts/bench_llm.py --compare A.json B.json # diff runs (decode t/s, TTFT, output hashes)
-python3 scripts/bench_llm.py --report [DIR]          # cross-run/model comparison tables
-./scripts/benchmark.sh <tag> [--long]               # wrapper: health-check + cache-protection guard + bench
-./scripts/benchmark.sh report|compare [args]        # pivot saved runs / diff two runs (no server needed)
-./scripts/benchmark_all.sh --all                    # bench EVERY discovered model (launches its own server per model)
+python3 scripts/eval/speed/bench_llm.py --tag baseline          # A/B suite -> benchmarks/results/*.json
+python3 scripts/eval/speed/bench_llm.py --tag mtp --long        # include long-context suite
+python3 scripts/eval/speed/bench_llm.py --compare A.json B.json # diff runs (decode t/s, TTFT, output hashes)
+python3 scripts/eval/speed/bench_llm.py --report [DIR]          # cross-run/model comparison tables
+./scripts/eval/speed/benchmark.sh <tag> [--long]               # wrapper: health-check + cache-protection guard + bench
+./scripts/eval/speed/benchmark.sh report|compare [args]        # pivot saved runs / diff two runs (no server needed)
+./scripts/eval/speed/benchmark_all.sh --all                    # bench EVERY discovered model (launches its own server per model)
 nohup ./scripts/gpu_thermal_logger.sh >/dev/null 2>&1 </dev/null &   # temp/clock sampler
 ```
 
@@ -344,17 +319,17 @@ Quality evaluation against benchmark datasets (selection rationale, raw-harness
 usage, gotchas: [docs/EVALUATION.md](docs/EVALUATION.md)):
 
 ```bash
-./scripts/eval_quality.sh smoke|core|frontier|full  # lm-evaluation-harness tiers vs the live server
-./scripts/eval_livecodebench.sh smoke|full          # LiveCodeBench via its own harness (.venv-lcb)
-./scripts/eval_dashboard.sh                         # Streamlit UI: queue runs, track progress, browse results (:8501)
+./scripts/eval/quality/eval_quality.sh smoke|core|frontier|full  # lm-evaluation-harness tiers vs the live server
+./scripts/eval/quality/eval_livecodebench.sh smoke|full          # LiveCodeBench via its own harness (.venv-lcb)
+./scripts/eval/eval_dashboard.sh                         # Streamlit UI: queue runs, track progress, browse results (:8501)
 ```
 
 README run-table sync (two steps — `benchmark_all.sh` refreshes
 `benchmark_summary.csv` automatically, but the README table needs both):
 
 ```bash
-python3 scripts/bench_summary.py --presentation      # -> benchmarks/results/benchmark_summary_presentation.csv
-python3 scripts/update_readme_benchmarks.py          # syncs the README table between the markers (--check to verify)
+python3 scripts/eval/speed/bench_summary.py --presentation      # -> benchmarks/results/benchmark_summary_presentation.csv
+python3 scripts/eval/speed/update_readme_benchmarks.py          # syncs the README table between the markers (--check to verify)
 ```
 
 Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/performance/FAILURES.md)):
@@ -365,7 +340,7 @@ Conventions (why they exist: see F-002 in [`docs/performance/FAILURES.md`](docs/
 
 ---
 
-## 12. Phase 10: Troubleshooting
+## 11. Phase 9: Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|

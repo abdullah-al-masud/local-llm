@@ -46,6 +46,7 @@ Two versions of the animation:
 | 10 | [Speed Modes & Launch](10-speed-modes-and-launch.md) | Our baseline/maxspeed/ngram modes, VRAM modes, launcher behavior | speed mode, full offload, hybrid, OOM retry |
 | 11 | [Benchmarks & Evaluations](11-benchmarks-and-evals.md) | How we measure speed and quality, and what the numbers mean | benchmark, lm-eval, LiveCodeBench, baselines |
 | 12 | [System Design](12-system-design.md) | Everything together: launch flow, request lifecycle, upgrade pipeline | end-to-end architecture |
+| 13 | [YAML Configuration](13-yaml-configuration.md) | How settings/models are governed from `configs/*.yaml` instead of hardcoded scripts | settings.yaml, models.yaml, yconf.py, model registry |
 
 ---
 

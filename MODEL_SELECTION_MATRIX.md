@@ -11,13 +11,13 @@
 | **Llama (Meta)** | **1. Llama-3.3-70B-Instruct** | `Q3_K_M` (~33 GB) | Hybrid (20 GB GPU + RAM) | 5–8 t/s | **Highest architectural planning ceiling.** Broad reasoning, macro-architecture, edge-case analysis. |
 | | **2. Llama-3.1-8B-Instruct** | `Q8_0` (~8.5 GB) | 100% VRAM | 110–130 t/s | Lightning-fast auxiliary model for docstrings, git commit messages, and PR summarization. |
 | **Others (Mistral & BigCode)** | **1. Codestral 22B (Mistral)** | `Q5_K_M` (~16 GB) | 100% VRAM | 45–55 t/s | Dual-purpose powerhouse: strong agentic chat + built-in Fill-In-The-Middle (FIM) for 80k context. |
-| | **2. StarCoder2-3B (BigCode)** | `FP16` (~6 GB) / `Q8_0` (~3.5 GB) | 100% VRAM | >150 t/s | Dedicated background Tab autocomplete specialist; sub-50ms latency. |
+| | **2. StarCoder2-3B (BigCode)** | `FP16` (~6 GB) / `Q8_0` (~3.5 GB) | 100% VRAM | >150 t/s | Fast background auxiliary model; sub-50ms latency for lightweight tasks. |
 
-> **Measured 2026-12-15** (`./scripts/benchmark_all.sh`, ctx 16384 — full table in
+> **Measured 2026-12-15** (`./scripts/eval/speed/benchmark_all.sh`, ctx 16384 — full table in
 > [README.md](README.md) §4 / [docs/performance/BENCHMARKS.md](docs/performance/BENCHMARKS.md)):
 > Qwen4-35B UD-IQ4_XS **131–135 t/s** @ 19.3 GiB VRAM · UD-IQ3_S 131–135 @ 17.4 GiB ·
 > Qwen3.8-27B UD Q4_K_M ~50 @ 15.9 GiB · Qwen2.5-Coder-32B ~41 @ 21.1 GiB ·
-> DeepSeek-R1-32B ~41 @ 21.1 GiB · Qwen2.5-Coder-1.5B Q8_0 (autocomplete sidecar)
+> DeepSeek-R1-32B ~41 @ 21.1 GiB · Qwen2.5-Coder-1.5B Q8_0
 > **302–320** @ 2.5 GiB. Other roster entries above are pre-measurement estimates.
 
 ---
@@ -30,9 +30,6 @@ To achieve an autonomous, Cursor/Copilot-style workflow without paying any subsc
 - **Role:** Autonomous Software Engineer (equivalent to Cursor Composer / Agent).
 - **How it works:** You give it a task; it inspects files, lists directories, writes code via search-and-replace diffs, runs tests in the integrated terminal, analyzes errors, and iterates until the feature passes.
 - **Provider Setting:** `OpenAI Compatible` -> `http://localhost:8080/v1` -> Model: `qwen4-35b-a3b` or `coder-primary`.
-
-### Optional: Tab Autocomplete Sidecar
-- **Role:** inline ghost-text tab completions from a separate small FIM model — `qwen2.5-coder-1.5b` (or `starcoder2-3b`) on port `8081`; see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §9.
 
 ### Terminal Companion (optional): **Aider (CLI)**
 - **Role:** Terminal pair programming with automated git commits and AST repo mapping.

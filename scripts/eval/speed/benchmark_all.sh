@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# scripts/benchmark_all.sh
+# scripts/eval/speed/benchmark_all.sh
 # ==============================================================================
 # Batch benchmark runner: for EACH selected model, launches a fresh
-# llama-server, runs the fixed workload suite (scripts/bench_llm.py), stops
+# llama-server, runs the fixed workload suite (scripts/eval/speed/bench_llm.py), stops
 # the server, waits for VRAM to free, then moves on. Ends with the
 # cross-run/cross-model comparison table (bench_llm.py --report).
 #
@@ -11,13 +11,13 @@
 # or GGUF file paths.
 #
 # Usage:
-#   ./scripts/benchmark_all.sh                  # interactive: menu + pick models
-#   ./scripts/benchmark_all.sh --all            # every discovered model, no prompt
-#   ./scripts/benchmark_all.sh 1 3 qwen4       # selected models (space/comma lists ok)
-#   ./scripts/benchmark_all.sh --all --long    # --long & friends pass to bench_llm.py
-#   ./scripts/benchmark_all.sh iq4_xs --modes baseline,mtp
+#   ./scripts/eval/speed/benchmark_all.sh                  # interactive: menu + pick models
+#   ./scripts/eval/speed/benchmark_all.sh --all            # every discovered model, no prompt
+#   ./scripts/eval/speed/benchmark_all.sh 1 3 qwen4       # selected models (space/comma lists ok)
+#   ./scripts/eval/speed/benchmark_all.sh --all --long    # --long & friends pass to bench_llm.py
+#   ./scripts/eval/speed/benchmark_all.sh iq4_xs --modes baseline,mtp
 #                                               # both speed modes for one model
-#   ./scripts/benchmark_all.sh --list          # models discovered in MODEL_DIR
+#   ./scripts/eval/speed/benchmark_all.sh --list          # models discovered in MODEL_DIR
 #
 # Env:
 #   BENCH_PORT          port for each per-model server (default 8080)
@@ -42,15 +42,15 @@
 # Notes:
 #   - Refuses to start while a llama-server is already running (it needs the
 #     port and free VRAM). To benchmark a server you started yourself, use
-#     ./scripts/benchmark.sh instead.
+#     ./scripts/eval/speed/benchmark.sh instead.
 #   - Each run is saved as benchmarks/results/bench_<stamp>_<tag>.json; the
 #     final report pivots every saved run, so results accumulate across
 #     invocations.
-#   - After the batch, scripts/bench_summary.py regenerates the combined
+#   - After the batch, scripts/eval/speed/bench_summary.py regenerates the combined
 #     comparison tables: benchmarks/results/benchmark_summary.csv plus the
 #     README-friendly benchmark_summary_presentation.csv (the terminal
 #     --report output is not saved anywhere; the CSVs are the persistent
-#     copies). Then scripts/update_readme_benchmarks.py syncs the benchmark
+#     copies). Then scripts/eval/speed/update_readme_benchmarks.py syncs the benchmark
 #     table in README.md from the presentation CSV. Both steps can also be
 #     run manually any time to refresh the tables.
 # ==============================================================================
@@ -60,15 +60,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Shared, env-overridable paths: MODEL_DIR, LOG_DIR, BIN_DIR, PATH (see env.sh).
 # shellcheck disable=SC1091
-source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/../../env.sh"
 
-PORT="${BENCH_PORT:-8080}"
+# Defaults from configs/settings.yaml (bench: section); BENCH_* env vars override.
+eval "$(python3 "${SCRIPT_DIR}/../../yconf.py" shell settings)" || exit 1
+
+PORT="${BENCH_PORT:-${YCONF_BENCH_PORT}}"
 URL="http://127.0.0.1:${PORT}"
-MODES="${BENCH_MODES:-baseline}"
-CTX="${BENCH_CTX:-16384}"
-NGL="${BENCH_NGL:-99}"
-KV="${BENCH_KV:-q8_0}"
-LOAD_TIMEOUT="${BENCH_LOAD_TIMEOUT:-300}"
+MODES="${BENCH_MODES:-${YCONF_BENCH_MODES}}"
+CTX="${BENCH_CTX:-${YCONF_BENCH_CTX}}"
+NGL="${BENCH_NGL:-${YCONF_BENCH_NGL}}"
+KV="${BENCH_KV:-${YCONF_BENCH_KV}}"
+LOAD_TIMEOUT="${BENCH_LOAD_TIMEOUT:-${YCONF_BENCH_LOAD_TIMEOUT_S}}"
 DRY="${BENCH_DRY_RUN:-0}"
 
 # ---- Arg split: positionals = model specs; -flags forward to bench_llm.py ----
@@ -77,7 +80,7 @@ BENCH_ARGS=()
 ALL=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --list|-l|list) exec "${SCRIPT_DIR}/list_models.sh" ;;
+        --list|-l|list) exec "${SCRIPT_DIR}/../../list_models.sh" ;;
         --all|-a)       ALL=1; shift ;;
         --modes)
             [ $# -ge 2 ] || { echo "[!] --modes needs a value, e.g. --modes baseline,mtp" >&2; exit 1; }
@@ -111,7 +114,7 @@ if [ ! -d "${MODEL_DIR}" ]; then
     echo "    Set LOCAL_LLM_MODEL_DIR (env or config.env) and retry." >&2
     exit 1
 fi
-MODEL_TSV="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --tsv "${MODEL_DIR}")" || MODEL_TSV=""
+MODEL_TSV="$(python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --tsv "${MODEL_DIR}")" || MODEL_TSV=""
 if [ -z "${MODEL_TSV}" ]; then
     echo "[!] No GGUF models discovered under ${MODEL_DIR}." >&2
     exit 1
@@ -122,13 +125,13 @@ if [ "${DRY}" != "1" ] && pgrep -f llama-server >/dev/null 2>&1; then
     echo "[!] llama-server is already running; benchmark_all.sh launches one per model."
     pgrep -af llama-server || true
     echo "    Stop it first:  pkill -TERM -f llama-server"
-    echo "    (or benchmark the running server with ./scripts/benchmark.sh)"
+    echo "    (or benchmark the running server with ./scripts/eval/speed/benchmark.sh)"
     exit 1
 fi
 
 # ---- Resolve the selection into TSV rows ----
 resolve_spec() {
-    python3 "${SCRIPT_DIR}/gguf_info.py" --all --resolve "$1" "${MODEL_DIR}"
+    python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --resolve "$1" "${MODEL_DIR}"
 }
 
 SELECTED=()
@@ -140,7 +143,7 @@ if [ "${#SPECS[@]}" -gt 0 ]; then
 elif [ "${ALL}" = "1" ]; then
     while IFS= read -r row; do SELECTED+=("${row}"); done <<< "${MODEL_TSV}"
 elif [ -t 0 ]; then
-    python3 "${SCRIPT_DIR}/gguf_info.py" --all --menu "${MODEL_DIR}"
+    python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --menu "${MODEL_DIR}"
     echo ""
     read -rp "Models to benchmark: numbers (comma-separated), substrings, or 'a' for all [default: all]: " reply
     reply="${reply:-a}"
@@ -212,17 +215,17 @@ trap cleanup EXIT INT TERM
 
 wait_vram_free() {
     local used elapsed=0
-    while [ "${elapsed}" -lt 120 ]; do
+    while [ "${elapsed}" -lt "${YCONF_BENCH_VRAM_WAIT_S}" ]; do
         used="$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ' || echo 0)"
         [ -n "${used}" ] || used=0
-        if [ "${used}" -lt 2000 ]; then
+        if [ "${used}" -lt "${YCONF_VRAM_WAIT_FREE_MIB}" ]; then
             echo "[*] VRAM free enough for next model (used: ${used} MiB after ${elapsed}s)."
             return 0
         fi
         sleep 5
         elapsed=$((elapsed + 5))
     done
-    echo "[!] VRAM still busy after 120s; continuing anyway." >&2
+    echo "[!] VRAM still busy after ${YCONF_BENCH_VRAM_WAIT_S}s; continuing anyway." >&2
 }
 
 run_one() {
@@ -237,20 +240,28 @@ run_one() {
         baseline)
             : ;;                                # kv_type stays ${KV}; no speculation
         mtp)
-            kv_type="q4_0"
-            spec_args=(--spec-type draft-mtp
-                       --spec-draft-n-max "${LLM_MTP_DRAFTS:-2}"
-                       --ubatch-size "${LLM_MTP_UBATCH:-256}"
-                       --batch-size "${LLM_MTP_BATCH:-1024}"
-                       --spec-draft-n-ubatch "${LLM_MTP_DRAFT_UBATCH:-64}"
-                       --spec-draft-sampling greedy
-                       -bs)
-            # MTP needs the model to ship draft/nextn weights; same family
-            # heuristic as scripts/switch_mtp.sh (filename contains qwen4/35b-a3b).
-            if ! printf '%s' "$(basename "${path}")" | grep -Eiq 'qwen4|35b-a3b'; then
-                echo "[!] ${name} [${quant:-?}] ships no MTP draft weights; skipping mtp mode." >&2
-                return 2
-            fi
+            # Shared maxspeed profile from configs/settings.yaml — the SAME
+            # source as start_server.sh LLM_KV=maxspeed (LLM_MTP_* env
+            # overrides are applied by yconf.py).
+            eval "$(python3 "${SCRIPT_DIR}/../../yconf.py" shell speed-profile --name maxspeed)" || exit 1
+            kv_type="${YCONF_PROFILE_KV}"
+            spec_args=()
+            local _line _parts
+            while IFS= read -r _line; do
+                [ -n "${_line}" ] || continue
+                read -ra _parts <<< "${_line}"
+                spec_args+=("${_parts[@]}")
+            done < <(python3 "${SCRIPT_DIR}/../../yconf.py" speed-args --name maxspeed)
+            if [ "${YCONF_PROFILE_BATCH_SAMPLING}" = "1" ]; then spec_args+=(-bs); fi
+            # MTP needs the model to ship draft/nextn weights — authoritative
+            # tensor probe (same as start_server.sh), not a filename heuristic.
+            local _caps
+            _caps="$(python3 "${SCRIPT_DIR}/../../gguf_info.py" --caps "${path}" 2>/dev/null || true)"
+            case " ${_caps} " in
+                *mtp*) ;;
+                *) echo "[!] ${name} [${quant:-?}] ships no MTP draft weights; skipping mtp mode." >&2
+                   return 2 ;;
+            esac
             ;;
     esac
 

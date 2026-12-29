@@ -1,8 +1,8 @@
-# scripts/eval_dashboard.py
+# scripts/eval/eval_dashboard.py
 """Streamlit dashboard: pick local models + benchmarks, run quality evals,
 watch live progress, and browse saved results.
 
-Launch with scripts/eval_dashboard.sh (creates .venv-dash on first run),
+Launch with scripts/eval/eval_dashboard.sh (creates .venv-dash on first run),
 then open http://127.0.0.1:8501.
 
 Design notes
@@ -11,9 +11,10 @@ Design notes
   models requires server switches (stop -> start_server.sh -> health poll).
   Switching is OPT-IN (sidebar checkbox) and interrupts any in-flight requests
   to the eval port — do not enable it while other runs are using the server.
-- Eval jobs delegate to the existing wrappers (scripts/eval_quality.sh with the
-  'custom' tier, scripts/eval_livecodebench.sh) so result layout, tokenizer
-  handling, and preflight checks stay identical to CLI usage.
+- Eval jobs delegate to the existing wrappers (scripts/eval/quality/
+  eval_quality.sh with the 'custom' tier, scripts/eval/quality/
+  eval_livecodebench.sh, scripts/eval/speed/benchmark.sh) so result layout,
+  tokenizer handling, and preflight checks stay identical to CLI usage.
 - Job state lives in /tmp/eval-dashboard/jobs.json (override: EVAL_DASH_STATE);
   a daemon thread executes the queue sequentially. Engine ownership is a flock
   on engine.lock — exactly one engine across Streamlit reruns, threads and
@@ -44,8 +45,10 @@ import requests
 import streamlit as st
 
 # --- paths / constants --------------------------------------------------------
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parent.parent.parent
 SCRIPTS = REPO / "scripts"
+EVAL_QUALITY = SCRIPTS / "eval" / "quality"
+EVAL_SPEED = SCRIPTS / "eval" / "speed"
 RESULTS_ROOT = REPO / "benchmarks" / "results"
 STATE_DIR = Path(os.environ.get("EVAL_DASH_STATE", "/tmp/eval-dashboard"))
 JOBS_FILE = STATE_DIR / "jobs.json"
@@ -477,26 +480,41 @@ def make_switch_job(m: dict, port: int, vram: int, kv: str, ctx: int) -> dict:
 
 def make_lmeval_job(tag: str, port: int, tasks: list[str], opts: dict) -> dict:
     job = _base_job("lmeval", tag, "lm-eval: " + "+".join(tasks))
-    cmd = ["bash", str(SCRIPTS / "eval_quality.sh"), "custom"]
+    cmd = ["bash", str(EVAL_QUALITY / "eval_quality.sh"), "custom"]
     if opts["limit"]:
         cmd += ["--limit", str(opts["limit"])]
     env = {**os.environ,
            "EVAL_PORT": str(port), "EVAL_MODEL": tag,
            "EVAL_TASKS": " ".join(tasks),
            "EVAL_CONCURRENCY": str(opts["concurrency"]),
-           "EVAL_TIMEOUT": str(opts["timeout"])}
+           "EVAL_TIMEOUT": str(opts["timeout"]),
+           "EVAL_ACK_CACHE_EVICTION": "1" if opts.get("ack") else "0"}
     if opts["tokenizer"]:
         env["EVAL_TOKENIZER"] = opts["tokenizer"]
     job.update({"cmd": cmd, "env": env})
     return job
 
 
-def make_lcb_job(tag: str, port: int, mode: str, release: str) -> dict:
+def make_lcb_job(tag: str, port: int, mode: str, release: str,
+                 ack: bool = False) -> dict:
     job = _base_job("lcb", tag, f"LiveCodeBench {mode} ({release})")
     job.update({
-        "cmd": ["bash", str(SCRIPTS / "eval_livecodebench.sh"), mode],
+        "cmd": ["bash", str(EVAL_QUALITY / "eval_livecodebench.sh"), mode],
         "env": {**os.environ, "LCB_PORT": str(port), "LCB_MODEL": tag,
-                "LCB_RELEASE": release},
+                "LCB_RELEASE": release,
+                "LCB_ACK_CACHE_EVICTION": "1" if ack else "0"},
+    })
+    return job
+
+
+def make_speed_job(tag: str, port: int, bench_tag: str, ack: bool) -> dict:
+    job = _base_job("speed", tag, f"speed bench: {bench_tag}")
+    job.update({
+        "cmd": ["bash", str(EVAL_SPEED / "benchmark.sh"), bench_tag],
+        "env": {**os.environ,
+                "BENCH_URL": f"http://127.0.0.1:{port}",
+                "BENCH_MODEL": tag,
+                "BENCH_ACK_CACHE_EVICTION": "1" if ack else "0"},
     })
     return job
 
@@ -606,6 +624,31 @@ def scan_results() -> pd.DataFrame:
                      "date": _stamp_to_date(run),
                      "n_problems": len(detail) if isinstance(detail, dict) else None,
                      "path": str(f)})
+    # Inference-speed runs: benchmarks/results/bench_<stamp>_<tag>.json
+    for f in sorted(RESULTS_ROOT.glob("bench_*.json"),
+                    key=_mtime, reverse=True):
+        try:
+            d = json.loads(f.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(d, dict):
+            continue
+        model = str(d.get("model") or "?")
+        run = str(d.get("tag") or f.stem)
+        ts = str(d.get("timestamp") or "")
+        date = (f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]} {ts[9:11]}:{ts[11:13]}:{ts[13:15]}"
+                if len(ts) >= 14 else "")
+        for r in d.get("results") or []:
+            if not isinstance(r, dict):
+                continue
+            for metric in ("decode_tps", "ttft_s", "prefill_tps"):
+                v = r.get(metric)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    rows.append({"kind": "speed", "model": model, "run": run,
+                                 "benchmark": str(r.get("name") or "?"),
+                                 "metric": metric, "value": round(float(v), 4),
+                                 "date": date, "n_problems": None,
+                                 "path": str(f)})
     df = pd.DataFrame(rows)
     if not df.empty:
         df = df.sort_values("date", ascending=False).reset_index(drop=True)
@@ -678,6 +721,18 @@ def main() -> None:
             lcb_release = st.selectbox("LCB release", LCB_RELEASES)
         st.caption("GPQA Diamond excluded — gated HF dataset.")
 
+        st.header("⚡ Inference speed")
+        speed_on = st.checkbox(
+            "Speed benchmark (benchmark.sh)",
+            help="Runs the fixed workload suite (decode tok/s, TTFT, prefill) "
+                 "against the server above; results land in "
+                 "benchmarks/results/bench_<stamp>_<tag>.json")
+        speed_tag = "dashboard"
+        if speed_on:
+            speed_tag = st.text_input("Run tag", "dashboard",
+                                      help="Saved as part of "
+                                           "bench_<stamp>_<tag>.json")
+
         st.header("⚙️ Options")
         limit = st.number_input("--limit (0 = full benchmark)", 0, 100000, 0,
                                 step=5, help="Caps samples per task "
@@ -689,13 +744,18 @@ def main() -> None:
             help="Blank = wrapper default (Qwen4-35B-A3B tokenizer-compat — "
                  "correct ONLY for Qwen4 models). For other models enter a "
                  "local tokenizer dir or an HF repo id.")
+        ack_cache = st.checkbox(
+            "Acknowledge prompt-cache eviction", value=True,
+            help="Eval/bench traffic evicts the live server's warm "
+                 "--cache-prompt slot. Unchecked: the wrappers abort against "
+                 ":8080 in non-interactive mode (their cache guard).")
 
-        can_run = bool(selected_models) and (bool(tasks) or lcb_on)
+        can_run = bool(selected_models) and (bool(tasks) or lcb_on or speed_on)
         queue_clicked = st.button("▶ Queue runs", type="primary",
                                   disabled=not can_run, width="stretch")
         if not selected_models:
             st.caption("Select at least one model.")
-        elif not (tasks or lcb_on):
+        elif not (tasks or lcb_on or speed_on):
             st.caption("Select at least one benchmark.")
 
     # ---- queueing ----
@@ -718,9 +778,15 @@ def main() -> None:
                         "default tokenizer will be used (possibly wrong).")
                 jobs.append(make_lmeval_job(tag, int(port), tasks, {
                     "limit": int(limit), "concurrency": int(concurrency),
-                    "timeout": int(timeout), "tokenizer": tokenizer.strip()}))
+                    "timeout": int(timeout), "tokenizer": tokenizer.strip(),
+                    "ack": ack_cache}))
             if lcb_on:
-                jobs.append(make_lcb_job(tag, int(port), lcb_mode, lcb_release))
+                jobs.append(make_lcb_job(tag, int(port), lcb_mode, lcb_release,
+                                         ack=ack_cache))
+            if speed_on:
+                jobs.append(make_speed_job(tag, int(port),
+                                           speed_tag.strip() or "dashboard",
+                                           ack_cache))
         if jobs:
             with _JOBS_LOCK:
                 save_jobs(load_jobs() + jobs)
@@ -809,6 +875,60 @@ def main() -> None:
             with st.expander("Raw result files"):
                 for p in sorted(set(fdf["path"])):
                     st.code(p, language="text")
+
+            # Quality pivot: primary metric per (model, benchmark), latest run.
+            pref = ["pass@1", "exact_match", "acc", "weighted_avg", "f1"]
+
+            def _rank(m) -> int:
+                for i, p in enumerate(pref):
+                    if str(m).startswith(p):
+                        return i
+                return len(pref) + 1
+
+            qdf = fdf[fdf["kind"].isin(["lm-eval", "livecodebench"])]
+            # lm-eval also emits per-subject subtasks (mmlu_pro_biology, ...);
+            # keep only aggregate benchmark rows in the pivot.
+            qdf = qdf[~qdf["benchmark"].str.startswith("mmlu_pro_")]
+            best: dict = {}
+            for _, row in qdf.iterrows():
+                key = (row["model"], row["benchmark"])
+                cur = best.get(key)
+                cand = (-_rank(row["metric"]), str(row["date"]))
+                if cur is None or cand > cur[0]:
+                    best[key] = (cand, row)
+            if best:
+                piv = {}
+                for (model, bench), (_, row) in best.items():
+                    piv.setdefault(model, {})[bench] = round(
+                        float(row["value"]) * 100, 1)
+                pdf = pd.DataFrame(piv).T.sort_index()
+                pdf.index.name = "model"
+                st.subheader("Quality pivot (% — latest run per model+benchmark)")
+                st.dataframe(pdf, width="stretch")
+
+        # README sync (reads saved result files only — never touches the server)
+        st.subheader("📄 README sync")
+        st.caption("Regenerate the auto-generated README tables from the saved "
+                   "results below.")
+        c1, c2 = st.columns(2)
+        if c1.button("⚡ Sync speed table"):
+            r1 = subprocess.run(
+                ["python3", str(EVAL_SPEED / "bench_summary.py"),
+                 "--presentation"],
+                cwd=str(REPO), capture_output=True, text=True)
+            r2 = subprocess.run(
+                ["python3", str(EVAL_SPEED / "update_readme_benchmarks.py")],
+                cwd=str(REPO), capture_output=True, text=True)
+            ok = r1.returncode == 0 and r2.returncode == 0
+            msg = ((r2.stdout or "") + (r2.stderr or "")
+                   + (r1.stderr or "")).strip()
+            (st.success if ok else st.error)(msg[-2000:] or "done")
+        if c2.button("📊 Sync quality table"):
+            r = subprocess.run(
+                ["python3", str(EVAL_QUALITY / "update_readme_quality.py")],
+                cwd=str(REPO), capture_output=True, text=True)
+            msg = ((r.stdout or "") + (r.stderr or "")).strip()
+            (st.success if r.returncode == 0 else st.error)(msg[-2000:] or "done")
 
 
 if __name__ == "__main__":

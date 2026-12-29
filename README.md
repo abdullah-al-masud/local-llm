@@ -34,9 +34,9 @@ between them:
   double-pass SHA-256 output-hash guardrails, dataset quality benchmarks
   (lm-evaluation-harness + LiveCodeBench + Streamlit dashboard), GPU
   power/temperature logging, and README auto-sync of results.
-- **LLM service automation** — one launcher serving multiple models, an
-  opt-in autocomplete sidecar server, systemd service templates, and portable
-  machine-specific path resolution so the stack runs unattended.
+- **LLM service automation** — one launcher serving multiple models, systemd
+  service templates, and portable machine-specific path resolution so the
+  stack runs unattended.
 
 **What it demonstrates:** local open-weight models can deliver a genuinely
 usable LLM service experience — responsive generation, long-context agent
@@ -69,11 +69,10 @@ workflow → optimization → measurement → automation:
 | **LM server** | **Vision (multimodal)** | Qwen4-35B-A3B is natively image-text-to-text — attach the 858 MB `mmproj-F16.gguf` projector (`LLM_VISION=1`) and the OpenAI-compatible endpoint accepts image inputs | `scripts/start_server.sh`, `scripts/download_models.sh` |
 | **LM server** | **Prompt caching** | `--cache-prompt` prefix caching — ~95% cache hit on a 128k-token agent task; first-turn prefill minutes → sub-second follow-ups (the single biggest agent-loop win) | `scripts/start_server.sh` |
 | **Agent workflow** | **Agentic framework** | 5 slim `.clinerules` rule files (~1k tokens, injected every prompt) + on-demand workflows (AI-DLC, PR review, CI/CD, review protocols, memory bank) + skills (audit, diagnose, tests, design patterns, explain) — slimmed 2026-12-16 for faster agent loops; cache-friendly static prefix | `.clinerules/` |
-| **Agent workflow** | **Autocomplete sidecar** | A **separate** small FIM model server on `:8081` for instant tab completion — low latency without churning the agent's prompt cache. Strictly opt-in (~2–3 GB VRAM) | `scripts/start_autocomplete_server.sh` |
 | **Speed optimization** | **Research-driven tuning** | 450-line survey of inference-speedup repos/techniques with verdicts and a retry ladder — every technique kept or dropped on measured evidence | `RESEARCH_INFERENCE_SPEEDUPS.md` |
 | **Speed optimization** | **Engine patch** | MTP draft-context cap + graceful degradation at deep context (fixes failure **F-002**: `failed to process speculative batch` OOM); tunable via `LLAMA_MTP_DRAFT_CTX` without rebuilding | `patches/llama-cpp-mtp-draft-ctx-cap.patch`, `patches/README.md` |
-| **Benchmarking** | **Reproducible benchmarks** | A/B harness with greedy output-hash guardrails, server-side timings, `--compare`/`--report`, cache-protection guards, GPU thermal/power logging, README auto-sync | `scripts/bench_llm.py`, `scripts/benchmark.sh`, `scripts/benchmark_all.sh`, `scripts/update_readme_benchmarks.py`, `scripts/power_logger.py` |
-| **Benchmarking** | **Quality evaluation** | Dataset benchmarks against the live server: lm-evaluation-harness tiers (smoke/core/frontier/full — gsm8k, humaneval(+), mbpp, mmlu_pro, aime25, ifeval) + LiveCodeBench via its own harness + a Streamlit dashboard to queue/track runs — quality gate alongside speed | `scripts/eval_quality.sh`, `scripts/eval_livecodebench.sh`, `scripts/eval_dashboard.sh`, `docs/EVALUATION.md` |
+| **Benchmarking** | **Reproducible benchmarks** | A/B harness with greedy output-hash guardrails, server-side timings, `--compare`/`--report`, cache-protection guards, GPU thermal/power logging, README auto-sync | `scripts/eval/speed/bench_llm.py`, `scripts/eval/speed/benchmark.sh`, `scripts/eval/speed/benchmark_all.sh`, `scripts/eval/speed/update_readme_benchmarks.py`, `scripts/power_logger.py` |
+| **Benchmarking** | **Quality evaluation** | Dataset benchmarks against the live server: lm-evaluation-harness tiers (smoke/core/frontier/full — gsm8k, humaneval(+), mbpp, mmlu_pro, aime25, ifeval) + LiveCodeBench via its own harness + a Streamlit dashboard to queue/track runs — quality gate alongside speed | `scripts/eval/quality/eval_quality.sh`, `scripts/eval/quality/eval_livecodebench.sh`, `scripts/eval/eval_dashboard.sh`, `docs/EVALUATION.md` |
 | **Benchmarking** | **Failure memory** | Numbered failure reports with raw log evidence, root cause, and status — never silently fixed | `docs/performance/FAILURES.md` |
 | **Service automation** | **Multi-model service** | One launcher serving any discovered model, systemd service templates, and a service manager — the stack runs unattended | `scripts/service_manager.sh`, `configs/`, `DAILY_WORKFLOW.md` |
 | **Portability** | **Portable paths** | Every script resolves machine-specific paths via env var → `config.env` → default — adapt the stack to your disk layout without editing scripts | `scripts/env.sh`, `config.env.example` |
@@ -135,8 +134,7 @@ In VS Code, install **Cline** and configure the API provider:
 
 Step-by-step screenshots and troubleshooting: [GETTING_STARTED.md](GETTING_STARTED.md)
 Steps 6–8, or [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §7. Optional extras:
-tab-autocomplete sidecar (`scripts/start_autocomplete_server.sh`), systemd
-service (`configs/`, `scripts/service_manager.sh`), and the daily-ops
+systemd service (`configs/`, `scripts/service_manager.sh`) and the daily-ops
 runbook ([DAILY_WORKFLOW.md](DAILY_WORKFLOW.md)).
 
 ### Use this stack in a new project
@@ -191,7 +189,7 @@ then copy `.clinerules/` into each project as above.
 | **CUDA** | Toolkit 11.8 |
 | **Engine** | llama.cpp **b13185** (`llama-server`), built with `GGML_CUDA_FA_ALL_QUANTS=ON`, locally patched (MTP draft-ctx cap) |
 | **Flagship model** | `unsloth/Qwen4-35B-A3B-GGUF` UD-IQ4_XS (2 shards, ~30 GB), `-ngl 99`, 256k context — natively multimodal (image input via `mmproj-F16.gguf`) |
-| **Harness** | `scripts/bench_llm.py` — greedy, fixed token caps, server-side `timings`, SHA-256 output-hash double-pass |
+| **Harness** | `scripts/eval/speed/bench_llm.py` — greedy, fixed token caps, server-side `timings`, SHA-256 output-hash double-pass |
 
 ### Headline results
 
@@ -222,17 +220,31 @@ then copy `.clinerules/` into each project as above.
 | qwen3.8-27b-ud-q4_k_m-baseline | qwen3.8-27b-ud-q4_k_m | 2026-12-15 21:48 | 16384 | 50.1 | 0.26 | 50.0 | 0.16 | 1283.5 | 16.0 | yes |
 | qwen2.5-coder-1.5b-instruct-q8_0-baseline | qwen2.5-coder-1.5b-instruct-q8_0 | 2026-12-15 21:43 | 16384 | 312.9 | 0.01 | 319.8 | 0.01 | 12219.5 | 2.6 | no |
 
-> Generated from `benchmarks/results/benchmark_summary_presentation.csv` by `scripts/update_readme_benchmarks.py` — do not edit between the markers; refresh with `python3 scripts/bench_summary.py --presentation && python3 scripts/update_readme_benchmarks.py`.
+> Generated from `benchmarks/results/benchmark_summary_presentation.csv` by `scripts/eval/speed/update_readme_benchmarks.py` — do not edit between the markers; refresh with `python3 scripts/bench_summary.py --presentation && python3 scripts/eval/speed/update_readme_benchmarks.py`.
 
 <!-- benchmark-table:end -->
 
-> **Running & comparing runs:** `./scripts/benchmark.sh <tag> [--long]` wraps the
+> **Running & comparing runs:** `./scripts/eval/speed/benchmark.sh <tag> [--long]` wraps the
 > harness with a health check and a **cache-protection guard** (benchmark traffic
 > evicts the live server's warm `--cache-prompt` slot — acknowledge with
 > `BENCH_ACK_CACHE_EVICTION=1` for non-interactive runs). Pivot or diff saved runs
-> without touching the server: `./scripts/benchmark.sh report` /
+> without touching the server: `./scripts/eval/speed/benchmark.sh report` /
 > `compare A.json B.json`. Dataset-based quality gates (lm-eval, LiveCodeBench,
 > dashboard): [docs/EVALUATION.md](docs/EVALUATION.md).
+
+<!-- quality-table:start -->
+
+### Quality evaluation results (auto-generated)
+
+Scores are the primary metric per benchmark in % (higher is better); the latest saved run per model+benchmark wins.
+
+| Model | humaneval | humaneval_plus | mbpp | gsm8k | aime25 | mmlu_pro | ifeval | codegeneration | Latest run |
+|---|---|---|---|---|---|---|---|---|---|
+| coder-primary | 84.1 | 78.0 | 58.2 | 100.0 | 0.0 | 67.7 | 40.3 | 52.1 | 2026-12-23 |
+
+> Generated from `benchmarks/results/` by `scripts/eval/quality/update_readme_quality.py` — do not edit between the markers; refresh after any eval run (the eval dashboard's Results tab has a sync button).
+
+<!-- quality-table:end -->
 
 ---
 
@@ -250,7 +262,7 @@ clones of external repos are recreated with `scripts/clone_reference_repos.sh`.
 |---|---|---|
 | | `unsloth/Qwen4-35B-A3B-GGUF` | https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF | **Primary model** — UD-IQ4_XS flagship, UD-IQ3_S fallback; also ships `mmproj-F16.gguf` (vision projector) |
 | | `Qwen/Qwen2.5-Coder-32B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct-GGUF | Dense agent model (Q4_K_M) |
-| `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF | Tab-autocomplete sidecar (Q8_0, FIM) |
+| `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF | Small/fast model (Q8_0, FIM) |
 | `unsloth/DeepSeek-R1-Distill-Qwen-32B-GGUF` | https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-32B-GGUF | Deep-reasoning model (Q4_K_M) |
 
 ### Inference engine & tooling
@@ -310,8 +322,9 @@ local-llm/
 ├── .clinerules/                  ← agent rules, workflows & skills (the deliverable)
 ├── configs/                      ← systemd unit template + backup client config
 ├── assets/                       ← README hero figure (SVG)
-├── scripts/                      ← build, download, launch, benchmark, service tooling
-│   └── env.sh                    ← shared portable-path resolver used by all scripts
+├── scripts/                      ← build, download, launch, service tooling
+│   ├── env.sh                    ← shared portable-path resolver used by all scripts
+│   └── eval/                     ← eval dashboard + quality/ (lm-eval, LiveCodeBench) + speed/ (benchmark suite) tooling
 ├── patches/                      ← local patches to external projects (llama.cpp MTP cap)
 ├── benchmarks/results/           ← machine-readable JSON from every benchmark run
 ├── docs/

@@ -1,0 +1,117 @@
+# configs/settings.yaml
+# ==============================================================================
+# Central, git-tracked defaults for every script in this repository.
+# Read exclusively through scripts/yconf.py (the bash/Python config bridge):
+#
+#   eval "$(python3 scripts/yconf.py shell settings)"     # YCONF_* variables
+#   python3 scripts/yconf.py get server.port             # single value
+#   python3 scripts/yconf.py validate                    # sanity check
+#
+# Precedence for every value: environment variable (LLM_*/BENCH_*) -> this
+# file -> built-in default in the script. Machine-specific paths (where models
+# live, where binaries are) stay in config.env — see config.env.example.
+#
+# To change behaviour (ports, VRAM policy, speed-mode profiles, per-tool
+# defaults): edit here, no script changes needed. Run `yconf.py validate`
+# after editing.
+# ==============================================================================
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  # Appended to the discovered model alias: --alias "<alias>,<alias_suffix>"
+  alias_suffix: "coder-primary"
+  # llama-server flags passed on every start_server.sh launch.
+  always_flags: ["-fa", "on", "--cache-prompt", "--metrics"]
+
+defaults:
+  # Fallback context window when neither the model registry (configs/models.yaml)
+  # nor LLM_CTX provides one.
+  # Policy (2026-12-29): 256k for every model, regardless of offload mode.
+  ctx_tokens: 262144
+  # Default speed mode when LLM_KV is unset and no interactive menu runs.
+  speed_mode: "maxspeed"
+
+vram:
+  # Target VRAM (GB) when LLM_VRAM is unset and Enter is pressed at the prompt.
+  default_target_gb: 24
+  # GB reserved for KV cache + compute buffers inside the target budget.
+  kv_reserve_gb: 2
+  # Target <= this -> CPU-only mode (0 GPU layers).
+  cpu_only_max_target_gb: 2
+  # Target >= this -> llama.cpp auto-fit (-ngl auto --fit on).
+  autofit_min_target_gb: 21
+  # Informational note threshold: ctx above this on full offload is flagged as
+  # "exceeds measured fit" (never blocks the launch).
+  note_ctx_tokens: 262144
+  # Concurrent request slots default (LLM_SLOTS overrides).
+  slots_default: 1
+  # Pre-launch wait: poll until nvidia-smi reports less than wait_free_mib used.
+  wait_free_mib: 2000
+  wait_timeout_s: 180
+  # Cosmetic labels for status output.
+  gpu_label: "RTX 3090 Ti"
+  system_ram_gb: 64
+
+# Multimodal / speculation companion-file conventions.
+vision:
+  # Automatic projector selection is on unless LLM_VISION=0.
+  enabled_by_default: true
+  # Per-directory projector preference order, then the glob as fallback.
+  mmproj_prefs: ["mmproj-F16.gguf", "mmproj-BF16.gguf"]
+  mmproj_glob: "mmproj-*.gguf"
+  dflash_glob: "dflash-*.gguf"
+
+# Speed-mode profiles — the SINGLE source of truth shared by start_server.sh
+# and benchmark_all.sh. spec_args entries are "flag value" strings (one per
+# line); yconf.py applies env overrides per flag:
+#   --spec-draft-n-max      <- LLM_MTP_DRAFTS
+#   --ubatch-size           <- LLM_MTP_UBATCH
+#   --batch-size            <- LLM_MTP_BATCH
+#   --spec-draft-n-ubatch   <- LLM_MTP_DRAFT_UBATCH
+#   --spec-ngram-mod-n-max  <- LLM_NGRAM_NMAX
+#   --spec-ngram-mod-n-min  <- LLM_NGRAM_NMIN
+#   --spec-ngram-mod-n-match<- LLM_NGRAM_NMATCH
+speed_profiles:
+  baseline:
+    description: "q8_0 KV, no speculation - stable, ~120 tok/s"
+    kv: "q8_0"
+    log: "llama-server.log"
+    batch_sampling: false
+    spec_args: []
+  ngram:
+    description: "ngram-mod speculation, q8_0 KV - VRAM-neutral"
+    kv: "q8_0"
+    log: "llama-server-ngram.log"
+    batch_sampling: false
+    spec_args:
+      - "--spec-type ngram-mod"
+      - "--spec-ngram-mod-n-max 64"
+      - "--spec-ngram-mod-n-min 48"
+      - "--spec-ngram-mod-n-match 24"
+  # MTP draft ctx caps at 128k on the installed llama.cpp build (F-002 patch);
+  # deeper sessions continue at baseline speed automatically.
+  maxspeed:
+    description: "MTP n-max 2 + q4_0 KV + -bs - fastest"
+    kv: "q4_0"
+    log: "llama-server-mtp.log"
+    batch_sampling: true
+    spec_args:
+      - "--spec-type draft-mtp"
+      - "--spec-draft-n-max 2"
+      - "--ubatch-size 512"
+      - "--batch-size 1024"
+      - "--spec-draft-n-ubatch 64"
+      - "--spec-draft-sampling greedy"
+
+# scripts/benchmark_all.sh defaults (BENCH_* env vars override).
+bench:
+  port: 8080
+  ctx: 16384
+  ngl: 99
+  kv: "q8_0"
+  modes: "baseline"
+  load_timeout_s: 300
+  # Max seconds to wait for VRAM to free between models.
+  vram_wait_s: 120
+

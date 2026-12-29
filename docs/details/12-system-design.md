@@ -173,8 +173,7 @@ Observations that matter operationally:
   matters (F-002, [doc 07 §4](07-mtp.md#4-the-f-002-bug-and-patch)).
 - **Slot retention**: after a request, the slot keeps its cache for the
   next similar request — this is also why churning the main server with
-  unrelated work (e.g. autocomplete) hurts: the sidecar exists on :8081
-  to avoid exactly that.
+  unrelated work hurts the hit rate.
 
 ## Deep dive: failure taxonomy (how this repo records pain)
 
@@ -197,7 +196,6 @@ occurrence a five-minute diagnosis instead of an afternoon.
 | Topology | Pieces | When |
 |----------|--------|------|
 | **Single server** | llama-server :8080 + launcher | default; agent work |
-| **+ sidecar** | + autocomplete FIM server :8081 | when tab-completion latency matters and VRAM allows (~2–3 GB) |
 | **+ service** | systemd unit via `service_manager.sh` | unattended uptime; boot-time start |
 | **+ measurement** | bench/eval scripts + dashboard | tuning sessions, upgrade validation |
 

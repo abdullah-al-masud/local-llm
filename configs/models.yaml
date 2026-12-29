@@ -1,0 +1,110 @@
+# configs/models.yaml
+# ==============================================================================
+# Model registry: behaviour profiles + download recipes, in one place.
+# Read through scripts/yconf.py:
+#
+#   python3 scripts/yconf.py model-config --path P --name N --alias A
+#   python3 scripts/yconf.py download-menu
+#   python3 scripts/yconf.py download-files --id <id>
+#
+# TWO SECTIONS, TWO JOBS:
+#
+#   models:    per-model LOADING behaviour. Scripts match a discovered GGUF
+#              (path + display name + alias, case-insensitive substring)
+#              against `match`; the first matching entry wins. Models with no
+#              entry fall back to `defaults` below + settings.yaml — discovery
+#              and launching keep working for any GGUF, registered or not.
+#
+#   downloads: fetch recipes for scripts/download_models.sh. Each entry lists
+#              the HF repo + files (shards and companions). Bundles reference
+#              other ids via `includes`.
+#
+# ADDING A NEW MODEL:
+#   1. Append a `downloads:` entry (repo + exact file paths in the repo).
+#   2. Optionally append a `models:` entry if it needs non-default behaviour
+#      (custom default ctx, vision shared-dir search, DFlash speculation).
+#   3. ./scripts/download_models.sh  -> pick the new menu entry.
+#   Nothing else to touch: start_server.sh / benchmark_all.sh discover the
+#   files from disk and apply this registry automatically.
+# ==============================================================================
+
+defaults:
+  # Context window default for models with no registry entry (tokens).
+  # Policy (2026-12-29): 256k for every model, regardless of offload mode.
+  ctx_tokens: 262144
+  # Whether to also search the MODEL_DIR root for mmproj-*.gguf companions.
+  # false = only the model's own directory is searched (current behaviour for
+  # non-Qwen4 models).
+  vision_shared_dir: false
+  # Attach dflash-*.gguf draft models automatically when found.
+  dflash: false
+
+models:
+  - id: "qwen4-35b-a3b"
+    # Case-insensitive substrings matched against path / display name / alias.
+    match: ["qwen4", "35b-a3b"]
+    # Machine-fit default (capability is 1M; 256k keeps KV sane on 24 GB).
+    default_ctx: 262144
+    ctx_note: "256k measured ~23.7 GB total with MTP+vision; beyond that use partial offload."
+    # Search the MODEL_DIR root for the shared mmproj-F16.gguf projector too.
+    vision_shared_dir: true
+
+  - id: "muse-glimmer-30b"
+    match: ["muse-glimmer", "muse_glimmer"]
+    # Attach the official DFlash draft model when a dflash-*.gguf is found
+    # next to the target or in MODEL_DIR (LLM_DFLASH=0 disables).
+    dflash: true
+    dflash_hint: 'hf download unsloth/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --local-dir "<model-dir>"'
+
+downloads:
+  # ---- Bundles -------------------------------------------------------------
+  - id: "all"
+    label: "All models (Qwen 32B Coder + DeepSeek R1 32B + Qwen 1.5B + Qwen4 35B IQ4_XS)"
+    includes:
+      - "qwen25-coder-32b-q4km"
+      - "deepseek-r1-32b-q4km"
+      - "qwen25-coder-1.5b-q8_0"
+      - "qwen4-35b-a3b-iq4xs"
+
+  # ---- Individual models ---------------------------------------------------
+  - id: "qwen25-coder-32b-q4km"
+    label: "Qwen2.5-Coder-32B-Instruct Q4_K_M only [~19.8 GB] - daily driver agent"
+    repo: "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF"
+    files:
+      - "qwen2.5-coder-32b-instruct-q4_k_m.gguf"
+
+  - id: "deepseek-r1-32b-q4km"
+    label: "DeepSeek-R1-Distill-Qwen-32B Q4_K_M only [~19.8 GB] - reasoning specialist"
+    repo: "unsloth/DeepSeek-R1-Distill-Qwen-32B-GGUF"
+    files:
+      - "DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf"
+
+  - id: "qwen25-coder-1.5b-q8_0"
+    label: "Qwen2.5-Coder-1.5B-Instruct Q8_0 only [~1.8 GB] - small/fast model for quick tests"
+    repo: "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF"
+    files:
+      - "qwen2.5-coder-1.5b-instruct-q8_0.gguf"
+
+  - id: "qwen4-35b-a3b-iq4xs"
+    label: "Qwen4-35B-A3B UD-IQ4_XS only (~29.8 GB, 4-bit flagship; partial offload on 24 GB VRAM) + vision projector"
+    repo: "unsloth/Qwen4-35B-A3B-GGUF"
+    files:
+      - "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+      - "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+      - "mmproj-F16.gguf"
+
+  - id: "qwen4-35b-a3b-iq3s"
+    label: "Qwen4-35B-A3B UD-IQ3_S only (~27.8 GB, high-speed 3-bit; partial offload on 24 GB) + vision projector"
+    repo: "unsloth/Qwen4-35B-A3B-GGUF"
+    files:
+      - "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00001-of-00002.gguf"
+      - "UD-IQ3_S/Qwen4-35B-A3B-UD-IQ3_S-00002-of-00002.gguf"
+      - "mmproj-F16.gguf"
+
+  - id: "muse-glimmer-30b-q4kxl"
+    label: "Muse-Glimmer-1.5-30B UD-Q4_K_XL (~15.7 GB) + DFlash draft (~1.9 GB) + vision projector (BF16)"
+    repo: "unsloth/Muse-Glimmer-1.5-30B-GGUF"
+    files:
+      - "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+      - "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+      - "mmproj-Muse-Glimmer-1.5-30B-BF16.gguf"

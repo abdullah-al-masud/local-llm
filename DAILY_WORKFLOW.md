@@ -82,16 +82,16 @@ server; the script refuses to run while a `llama-server` is already up, so stop
 your daily server first):
 
 ```bash
-./scripts/benchmark.sh <tag> --long        # single A/B run (health-check + cache-protection guard)
-./scripts/benchmark.sh report              # pivot saved runs; `compare A.json B.json` diffs two
-./scripts/benchmark_all.sh --all            # or: ./scripts/benchmark_all.sh qwen4 deepseek
-python3 scripts/bench_summary.py --presentation && python3 scripts/update_readme_benchmarks.py   # refresh the README run table
+./scripts/eval/speed/benchmark.sh <tag> --long        # single A/B run (health-check + cache-protection guard)
+./scripts/eval/speed/benchmark.sh report              # pivot saved runs; `compare A.json B.json` diffs two
+./scripts/eval/speed/benchmark_all.sh --all            # or: ./scripts/eval/speed/benchmark_all.sh qwen4 deepseek
+python3 scripts/eval/speed/bench_summary.py --presentation && python3 scripts/eval/speed/update_readme_benchmarks.py   # refresh the README run table
 ```
 
 Results: `benchmarks/results/*.json` + `benchmark_summary.csv`. Benches ask
 before evicting the live server's warm prompt cache (confirm at the prompt, or
 set `BENCH_ACK_CACHE_EVICTION=1`); see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md)
-§11 and [docs/performance/](docs/performance/README.md).
+§10 and [docs/performance/](docs/performance/README.md).
 
 ---
 
@@ -101,11 +101,11 @@ Score response quality/reasoning of the running server against benchmark dataset
 (completion-style, greedy — zero run-to-run noise):
 
 ```bash
-./scripts/eval_quality.sh smoke --limit 5    # ~1 min gsm8k sanity check
-./scripts/eval_quality.sh core               # humaneval, humaneval_plus, mbpp, gsm8k
-./scripts/eval_quality.sh frontier           # aime25, mmlu_pro, ifeval (many hours)
-./scripts/eval_livecodebench.sh smoke        # LiveCodeBench (own harness, .venv-lcb)
-./scripts/eval_dashboard.sh                  # Streamlit UI: queue/track runs, browse results (:8501)
+./scripts/eval/quality/eval_quality.sh smoke --limit 5    # ~1 min gsm8k sanity check
+./scripts/eval/quality/eval_quality.sh core               # humaneval, humaneval_plus, mbpp, gsm8k
+./scripts/eval/quality/eval_quality.sh frontier           # aime25, mmlu_pro, ifeval (many hours)
+./scripts/eval/quality/eval_livecodebench.sh smoke        # LiveCodeBench (own harness, .venv-lcb)
+./scripts/eval/eval_dashboard.sh                  # Streamlit UI: queue/track runs, browse results (:8501)
 ```
 
 Results: `benchmarks/results/eval/<model-tag>/<stamp>_<tier>/` and
@@ -127,5 +127,5 @@ documented in [docs/EVALUATION.md](docs/EVALUATION.md).
 | **Change Model** | Select any model from the auto-discovered menu (`./scripts/list_models.sh`) | Edit model path in `configs/local-llm.service` |
 | **Change Context Size** | `LLM_CTX=<tokens>` env var before launch | Edit `configs/local-llm.service` |
 | **Vision (image input)** | `LLM_VISION=1` env var before launch (attaches `mmproj-F16.gguf` via `--mmproj`; download it with `./scripts/download_models.sh` option 5/6 or `hf download unsloth/Qwen4-35B-A3B-GGUF mmproj-F16.gguf --local-dir $LOCAL_LLM_MODEL_DIR`) | Edit `configs/local-llm.service` and add `--mmproj /path/to/mmproj-F16.gguf` |
-| **Benchmark all models** | `./scripts/benchmark_all.sh --all` (stop the daily server first) | — |
-| **Quality evaluation** | `./scripts/eval_quality.sh smoke/core/frontier`; LiveCodeBench via `eval_livecodebench.sh`; UI via `eval_dashboard.sh` (server must be running; cache-eviction ack may be required) | same — the service is just the server |
+| **Benchmark all models** | `./scripts/eval/speed/benchmark_all.sh --all` (stop the daily server first) | — |
+| **Quality evaluation** | `./scripts/eval/quality/eval_quality.sh smoke/core/frontier`; LiveCodeBench via `eval_livecodebench.sh`; UI via `eval_dashboard.sh` (server must be running; cache-eviction ack may be required) | same — the service is just the server |

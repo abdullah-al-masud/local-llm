@@ -2,7 +2,13 @@
 # scripts/start_server.sh
 # ==============================================================================
 # Launch Script for Primary Agent LLM Server (dynamic model discovery)
-# Default Port: 8080 (OpenAI-compatible /v1/chat/completions)
+# OpenAI-compatible /v1/chat/completions; host/port come from
+# configs/settings.yaml (server.host / server.port; default 8080).
+#
+# Policy defaults (VRAM targets, speed-mode profiles, per-model context /
+# vision / DFlash behaviour) live in configs/settings.yaml +
+# configs/models.yaml and are read through scripts/yconf.py; the LLM_* env
+# vars below still override everything.
 #
 # Models are discovered at runtime from MODEL_DIR (LOCAL_LLM_MODEL_DIR) via
 # scripts/gguf_info.py, which reads GGUF headers only (arch, block count,
@@ -60,16 +66,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/env.sh"
 
-PORT=8080
-HOST="0.0.0.0"
+# ---- Central YAML config (configs/settings.yaml + configs/models.yaml) ----
+# All policy defaults (host/port, VRAM targets, speed-mode profiles, per-model
+# context/vision/dflash behaviour) live in YAML and are served through
+# scripts/yconf.py. Env vars (LLM_*) still override everything.
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "[!] python3 is required (model discovery + configs/yconf.py)." >&2
+    exit 1
+fi
+eval "$(python3 "${SCRIPT_DIR}/yconf.py" shell settings)" || exit 1
+
+PORT="${YCONF_SV_PORT}"
+HOST="${YCONF_SV_HOST}"
 
 DRY="${LLM_DRY_RUN:-0}"
 
 # ---- 0. Discover models in MODEL_DIR (GGUF headers only; no model load) ----
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "[!] python3 is required for model discovery (scripts/gguf_info.py)." >&2
-    exit 1
-fi
+# (python3 availability was already validated when loading the YAML config.)
 if [ ! -d "${MODEL_DIR}" ]; then
     echo "[!] MODEL_DIR does not exist: ${MODEL_DIR}" >&2
     echo "    Set LOCAL_LLM_MODEL_DIR (env or config.env) and retry." >&2
@@ -107,13 +120,35 @@ if [ "${DRY}" != "1" ] && pgrep -f llama-server >/dev/null 2>&1; then
     exit 1
 fi
 
-# ---- Qwen4 speed-mode resolution (merged from start_qwen4.sh) ----
-KV_MODE="${LLM_KV:-maxspeed}"
+# ---- Speed-mode resolution (profiles from configs/settings.yaml) ----
+KV_MODE="${LLM_KV:-${YCONF_DEF_SPEED_MODE}}"
 
-KV="q8_0"          # KV cache type (q8_0 baseline/ngram, q4_0 maxspeed)
-SPEC_ARGS=()       # speculative-decoding flags
+KV=""              # KV cache type (from the resolved speed profile)
+SPEC_ARGS=()       # speculative-decoding flags (from the resolved profile)
 BS_ARGS=()         # -bs (GPU/backend sampling, byte-identical) when set
-LOG="${LOG_DIR}/llama-server.log"
+LOG=""
+
+# Apply a speed profile from YAML: KV type, log name, -bs, and spec args
+# (yconf.py applies LLM_MTP_*/LLM_NGRAM_* env overrides to the arg values).
+resolve_speed_profile() {
+    local name="$1"
+    eval "$(python3 "${SCRIPT_DIR}/yconf.py" shell speed-profile --name "${name}")" || exit 1
+    KV="${YCONF_PROFILE_KV}"
+    LOG="${LOG_DIR}/${YCONF_PROFILE_LOG}"
+    BS_ARGS=()
+    if [ "${YCONF_PROFILE_BATCH_SAMPLING}" = "1" ]; then BS_ARGS=(-bs); fi
+    SPEC_ARGS=()
+    local _line _parts
+    while IFS= read -r _line; do
+        [ -n "${_line}" ] || continue
+        read -ra _parts <<< "${_line}"
+        SPEC_ARGS+=("${_parts[@]}")
+    done < <(python3 "${SCRIPT_DIR}/yconf.py" speed-args --name "${name}")
+    unset _line _parts
+}
+# Default state = baseline profile (no speculation, q8_0 KV) until a mode is
+# selected interactively or via LLM_KV.
+resolve_speed_profile baseline
 
 # ---- 1. Model selection (dynamic; resolution shared with benchmark.sh) ----
 echo "================================================================="
@@ -167,14 +202,15 @@ else
     TOTAL_LAYERS="${MODEL_LAYERS}"
 fi
 
-# Model-family heuristic (name-based): drives the 256k context DEFAULT only —
-# a machine-fit choice for the Qwen4 family, not a capability claim. Speed-mode
-# gating below uses the authoritative tensor probe instead (see HAS_MTP).
-lf_model="$(printf '%s %s %s' "${ACTIVE_MODEL}" "${MODEL_NAME}" "${MODEL_ALIAS}" | tr '[:upper:]' '[:lower:]')"
-IS_QWEN4=0
-case "${lf_model}" in
-    *qwen4*|*35b-a3b*) IS_QWEN4=1 ;;
-esac
+# ---- Model registry lookup (configs/models.yaml via yconf.py) ----
+# Replaces the old name-based family heuristics: the registry entry matching
+# path/name/alias supplies default_ctx, vision shared-dir search, and DFlash
+# attachment. Unregistered models fall back to the registry defaults below.
+eval "$(python3 "${SCRIPT_DIR}/yconf.py" model-config \
+    --path "${ACTIVE_MODEL}" --name "${MODEL_NAME}" --alias "${MODEL_ALIAS}")" || exit 1
+if [ -n "${YCONF_MC_ID}" ]; then
+    echo "[*] Model registry entry: ${YCONF_MC_ID} (ctx default ${YCONF_MC_CTX_DEFAULT}, shared-mmproj ${YCONF_MC_VISION_SHARED}, dflash ${YCONF_MC_DFLASH})"
+fi
 
 # Capability probe (authoritative): scan the GGUF tensor directories for
 # MTP/nextn draft weights (gguf_info.py --caps). Any MTP-capable checkpoint
@@ -198,21 +234,24 @@ if [ -n "${LLM_MMPROJ:-}" ]; then
         exit 1
     fi
 fi
-if [ -z "${MMPROJ}" ] && [ "${LLM_VISION:-1}" = "1" ]; then
+if [ -z "${MMPROJ}" ] && [ "${LLM_VISION:-${YCONF_VISION_ENABLED_BY_DEFAULT}}" = "1" ]; then
     _model_dir="$(dirname "${ACTIVE_MODEL}")"
-    # Per-directory preference: F16, BF16, then any mmproj-*.gguf.
+    # Per-directory preference (settings.yaml vision.mmproj_prefs), then glob.
+    # The shared MODEL_DIR projector is only searched for registry models with
+    # vision_shared_dir: true (e.g. the Qwen4 family), not unrelated models.
     _projector_dirs=()
     if [ "${_model_dir%/}" != "${MODEL_DIR%/}" ]; then
         _projector_dirs+=("${_model_dir}")
     fi
-    if [ "${IS_QWEN4}" = "1" ]; then
+    if [ "${YCONF_MC_VISION_SHARED}" = "1" ]; then
         _projector_dirs+=("${MODEL_DIR}")
     fi
+    read -ra _mmproj_prefs <<< "${YCONF_VISION_MMPROJ_PREFS}"
     for _d in "${_projector_dirs[@]}"; do
-        for _pref in mmproj-F16.gguf mmproj-BF16.gguf; do
+        for _pref in "${_mmproj_prefs[@]}"; do
             if [ -f "${_d}/${_pref}" ]; then MMPROJ="${_d}/${_pref}"; break 2; fi
         done
-        for _f in "${_d}"/mmproj-*.gguf; do
+        for _f in "${_d}"/${YCONF_VISION_MMPROJ_GLOB}; do
             if [ -f "${_f}" ]; then MMPROJ="${_f}"; break 2; fi
         done
     done
@@ -226,20 +265,24 @@ if [ -n "${MMPROJ}" ]; then
     echo "[*] Vision enabled: projector ${MMPROJ} (~0.9 GB extra VRAM; image inputs now supported)."
 fi
 
-# Reference-roster context tuning (machine defaults, not model hard limits):
-#   Qwen4 family    -> 256k default (capability is 1M; 256k keeps KV sane)
-#   everything else -> 32k default for safe full-offload KV sizing.
-# The detected capability always caps the default; LLM_CTX overrides all.
-if [ "${IS_QWEN4}" = "1" ]; then
-    MAX_CTX=262144
-else
-    MAX_CTX=32768
-fi
-if [ -n "${MODEL_CTX}" ] && [ "${MODEL_CTX}" -lt "${MAX_CTX}" ]; then
-    MAX_CTX="${MODEL_CTX}"
-fi
+# Context default: 256k for EVERY model, in EVERY offload mode (CPU-only,
+# hybrid, auto-fit) — policy 2026-12-29. The registry (configs/models.yaml)
+# may define a per-model default_ctx; LLM_CTX overrides everything. A model's
+# trained cap never clamps the default — exceeding it only warns (same
+# warn-and-pass-through policy as an explicit LLM_CTX).
+MAX_CTX="${YCONF_MC_CTX_DEFAULT}"
+
+# Pretty-print a token count as Nk when it is a clean multiple of 1024.
+_ctx_pretty() {
+    local n="$1"
+    if [ "${n}" -ge 1024 ] && [ $(( n % 1024 )) -eq 0 ]; then
+        echo "$(( n / 1024 ))k"
+    else
+        echo "${n}"
+    fi
+}
 # ---- Context window selection: free-form Nk/Nm or raw tokens ----
-# A blank choice preserves the existing model- and offload-dependent default.
+# A blank choice uses the 256k default above.
 if [[ "${LLM_CTX:-}" =~ ^([0-9]+)[kK]$ ]]; then
     LLM_CTX=$(( ${BASH_REMATCH[1]} * 1024 ))
 elif [[ "${LLM_CTX:-}" =~ ^([0-9]+)[mM]$ ]]; then
@@ -251,12 +294,10 @@ if [ -z "${LLM_CTX:-}" ]; then
         echo "Context window size - enter any multiple of k (e.g. 100k, 200k, 320k),"
         echo "a multiple of m (e.g. 1m), or a raw token count."
         echo "KV cache VRAM grows ~linearly with context size."
-        if [ "${IS_QWEN4}" = "1" ]; then
-            echo "256k measured ~23.7 GB total with MTP+vision; beyond that use partial offload."
-            ctx_default="256k"
-        else
-            ctx_default="${MAX_CTX} tokens with full GPU offload, 16384 otherwise"
+        if [ "${YCONF_MC_CTX_SET}" = "1" ] && [ -n "${YCONF_MC_CTX_NOTE}" ]; then
+            echo "${YCONF_MC_CTX_NOTE}"
         fi
+        ctx_default="$(_ctx_pretty "${MAX_CTX}")"
         while :; do
             read -rp "Context window [default: ${ctx_default}]: " ctx_input
             ctx_input="${ctx_input//[[:space:]]/}"
@@ -276,7 +317,7 @@ if [ -z "${LLM_CTX:-}" ]; then
             fi
         done
     fi
-    if [ -z "${LLM_CTX:-}" ] && [ "${IS_QWEN4}" = "1" ]; then
+    if [ -z "${LLM_CTX:-}" ]; then
         LLM_CTX="${MAX_CTX}"
     fi
 fi
@@ -313,9 +354,9 @@ if [ "${HAS_MTP}" = "1" ]; then
     if [ -z "${LLM_KV:-}" ] && [ -t 0 ] && [ "${DRY}" != "1" ]; then
         echo ""
         echo "Speed mode (MTP draft weights detected):"
-        echo "  1) baseline  (q8_0 KV, no speculation)   - stable, ~120 tok/s"
-        echo "  2) maxspeed  (MTP n2 + q4_0 KV + -bs)    - fastest, +24-61%*"
-        echo "  3) ngram     (ngram-mod, q8_0 KV)        - VRAM-neutral"
+        echo "  1) baseline  ($(python3 "${SCRIPT_DIR}/yconf.py" get speed_profiles.baseline.description))"
+        echo "  2) maxspeed  ($(python3 "${SCRIPT_DIR}/yconf.py" get speed_profiles.maxspeed.description))"
+        echo "  3) ngram     ($(python3 "${SCRIPT_DIR}/yconf.py" get speed_profiles.ngram.description))"
         echo "  *maxspeed MTP draft ctx caps at 128k (F-002 patch); deeper sessions"
         echo "    automatically continue at baseline speed — no OOM, no dead request."
         read -rp "Speed mode [1-3, default: 2]: " speed_choice
@@ -328,29 +369,16 @@ if [ "${HAS_MTP}" = "1" ]; then
     fi
     case "${KV_MODE}" in
         baseline)
-            KV="q8_0"; LOG="${LOG_DIR}/llama-server.log"
-            echo "[*] Speed mode: BASELINE (q8_0 KV, no speculation)."
+            resolve_speed_profile baseline
+            echo "[*] Speed mode: BASELINE (${YCONF_PROFILE_DESCRIPTION})."
             ;;
         ngram)
-            KV="q8_0"
-            SPEC_ARGS+=(--spec-type ngram-mod)
-            SPEC_ARGS+=(--spec-ngram-mod-n-max "${LLM_NGRAM_NMAX:-64}")
-            SPEC_ARGS+=(--spec-ngram-mod-n-min "${LLM_NGRAM_NMIN:-48}")
-            SPEC_ARGS+=(--spec-ngram-mod-n-match "${LLM_NGRAM_NMATCH:-24}")
-            LOG="${LOG_DIR}/llama-server-ngram.log"
-            echo "[*] Speed mode: NGRAM (ngram-mod, q8_0 KV)."
+            resolve_speed_profile ngram
+            echo "[*] Speed mode: NGRAM (${YCONF_PROFILE_DESCRIPTION})."
             ;;
         *)
-            KV="q4_0"
-            SPEC_ARGS+=(--spec-type draft-mtp)
-            SPEC_ARGS+=(--spec-draft-n-max "${LLM_MTP_DRAFTS:-2}")
-            SPEC_ARGS+=(--ubatch-size "${LLM_MTP_UBATCH:-512}")
-            SPEC_ARGS+=(--batch-size "${LLM_MTP_BATCH:-1024}")
-            SPEC_ARGS+=(--spec-draft-n-ubatch "${LLM_MTP_DRAFT_UBATCH:-64}")
-            SPEC_ARGS+=(--spec-draft-sampling greedy)
-            BS_ARGS=(-bs)
-            LOG="${LOG_DIR}/llama-server-mtp.log"
-            echo "[*] Speed mode: MAX-SPEED (MTP n-max=${LLM_MTP_DRAFTS:-2}, ubatch=${LLM_MTP_UBATCH:-512}, q4_0 KV, -bs)."
+            resolve_speed_profile maxspeed
+            echo "[*] Speed mode: MAX-SPEED (${YCONF_PROFILE_DESCRIPTION})."
             echo "[*]   NOTE: MTP draft ctx capped at 128k (LLAMA_MTP_DRAFT_CTX)."
             echo "[*]   Past that depth the request continues at baseline speed"
             echo "[*]   (F-002 patch guard) — or pick mode 1 for q8_0/no speculation."
@@ -361,70 +389,61 @@ elif [ -n "${LLM_KV:-}" ]; then
     # are not — say so instead of silently ignoring the request.
     case "${KV_MODE}" in
         ngram)
-            KV="q8_0"
-            SPEC_ARGS+=(--spec-type ngram-mod)
-            SPEC_ARGS+=(--spec-ngram-mod-n-max "${LLM_NGRAM_NMAX:-64}")
-            SPEC_ARGS+=(--spec-ngram-mod-n-min "${LLM_NGRAM_NMIN:-48}")
-            SPEC_ARGS+=(--spec-ngram-mod-n-match "${LLM_NGRAM_NMATCH:-24}")
-            LOG="${LOG_DIR}/llama-server-ngram.log"
-            echo "[*] Speed mode: NGRAM (ngram-mod, q8_0 KV) — no MTP weights, ngram only."
+            resolve_speed_profile ngram
+            echo "[*] Speed mode: NGRAM (${YCONF_PROFILE_DESCRIPTION}) — no MTP weights, ngram only."
             ;;
         baseline)
-            KV="q8_0"; LOG="${LOG_DIR}/llama-server.log"
-            echo "[*] Speed mode: BASELINE (q8_0 KV, no speculation)."
+            resolve_speed_profile baseline
+            echo "[*] Speed mode: BASELINE (${YCONF_PROFILE_DESCRIPTION})."
             ;;
         *)
             echo "[!] LLM_KV=${KV_MODE} requested but ${MODEL_NAME} has no MTP"
             echo "[!]   draft weights (tensor probe found none) — falling back to"
             echo "[!]   baseline (q8_0 KV, no speculation). Use LLM_KV=ngram for"
             echo "[!]   speculation on this model."
-            KV="q8_0"; LOG="${LOG_DIR}/llama-server.log"
+            resolve_speed_profile baseline
             ;;
     esac
 fi
 
-# ---- Muse-Glimmer family: optional DFlash speculative decoding ----
-# Muse-Glimmer-1.5-30B ships an official DFlash draft model
-# (dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf, ~1.9 GB). When one is found next
-# to the target (or in MODEL_DIR) and LLM_DFLASH != 0, attach it:
-#   --model-draft <dflash gguf> --spec-type draft-dflash
+# ---- DFlash speculative decoding (registry-driven) ----
+# Models with `dflash: true` in configs/models.yaml (e.g. Muse-Glimmer-1.5-30B,
+# which ships an official ~1.9 GB draft model) get dflash-*.gguf attached
+# automatically when found next to the target or in MODEL_DIR, unless
+# LLM_DFLASH=0:  --model-draft <dflash gguf> --spec-type draft-dflash
 # Requires llama.cpp b13792+ (muse-glimmer arch + draft-dflash spec type).
-lf_muse=0
-case "${lf_model}" in
-    *muse-glimmer*|*muse_glimmer*) lf_muse=1 ;;
-esac
-if [ "${lf_muse}" = "1" ] && [ "${LLM_DFLASH:-1}" != "0" ]; then
+if [ "${YCONF_MC_DFLASH}" = "1" ] && [ "${LLM_DFLASH:-1}" != "0" ]; then
     _dft=""
     for _d in "$(dirname "${ACTIVE_MODEL}")" "${MODEL_DIR}"; do
-        for _f in "${_d}"/dflash-*.gguf; do
+        for _f in "${_d}"/${YCONF_VISION_DFLASH_GLOB}; do
             if [ -f "${_f}" ]; then _dft="${_f}"; break 2; fi
         done
     done
     if [ -n "${_dft}" ]; then
         SPEC_ARGS+=(--model-draft "${_dft}")
         SPEC_ARGS+=(--spec-type draft-dflash)
-        echo "[*] Muse mode: DFlash speculation enabled (draft: $(basename "${_dft}"))."
+        echo "[*] Registry '${YCONF_MC_ID}': DFlash speculation enabled (draft: $(basename "${_dft}"))."
         echo "[*]   Disable with LLM_DFLASH=0 if needed."
     else
-        echo "[i] Muse-Glimmer detected but no dflash-*.gguf next to the model;"
+        echo "[i] ${YCONF_MC_ID} detected but no ${YCONF_VISION_DFLASH_GLOB} next to the model;"
         echo "[i]   running without speculation. Download one with:"
-        echo "[i]   hf download unsloth/Muse-Glimmer-1.5-30B-GGUF dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf --local-dir \"$(dirname "${ACTIVE_MODEL}")\""
+        echo "[i]   ${YCONF_MC_DFLASH_HINT//<model-dir>/$(dirname "${ACTIVE_MODEL}")}"
     fi
 fi
-unset lf_muse _dft _d _f
+unset _dft _d _f
 
 # ---- 2. Dynamic VRAM Budget Calculator ----
 FREE_VRAM_MIB=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1 | tr -d ' ')
 FREE_VRAM_GB=$(( FREE_VRAM_MIB / 1024 ))
 echo ""
 echo "-----------------------------------------------------------------"
-echo "GPU Memory Status: ${FREE_VRAM_GB} GB currently free on RTX 3090 Ti"
+echo "GPU Memory Status: ${FREE_VRAM_GB} GB currently free on ${YCONF_VRAM_GPU_LABEL}"
 echo "-----------------------------------------------------------------"
-# Default target = 24 GB (full card); override via LLM_VRAM or the prompt.
-DEFAULT_VRAM_GB=24
+# Default target from settings.yaml (vram.default_target_gb); LLM_VRAM/prompt override.
+DEFAULT_VRAM_GB="${YCONF_VRAM_DEFAULT_TARGET_GB}"
 echo "How much GPU VRAM (in GB) would you like to allocate to this LLM?"
 echo "  - Enter '0' for CPU-only (0 GB VRAM, 100% in System RAM)"
-echo "  - Enter a number between 4 and 24 (e.g. 8, 10, 12, 16, 22, 24)"
+echo "  - Enter a number of GB (e.g. 8, 10, 12, 16, 22, ${DEFAULT_VRAM_GB})"
 echo "  - Press Enter for the default (${DEFAULT_VRAM_GB} GB, automatic GPU fit)"
 if [ "${FREE_VRAM_GB}" -lt "${DEFAULT_VRAM_GB}" ]; then
     echo "[!] Only ${FREE_VRAM_GB} GB currently free — accepting the ${DEFAULT_VRAM_GB} GB"
@@ -444,12 +463,12 @@ if ! [[ "${TARGET_VRAM_GB}" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
-KV_RESERVE_GB=2
-if [ "${TARGET_VRAM_GB}" -le 2 ]; then
+KV_RESERVE_GB="${YCONF_VRAM_KV_RESERVE_GB}"
+if [ "${TARGET_VRAM_GB}" -le "${YCONF_VRAM_CPU_ONLY_MAX_TARGET_GB}" ]; then
     GPU_LAYERS=0
-    CONTEXT_SIZE=16384
-    echo "[*] Mode: CPU Only. 0 MB VRAM. Running 100% in 64 GB System RAM."
-elif [ "${TARGET_VRAM_GB}" -ge 21 ]; then
+    CONTEXT_SIZE="${MAX_CTX}"
+    echo "[*] Mode: CPU Only. 0 MB VRAM. Running 100% in ${YCONF_VRAM_SYSTEM_RAM_GB} GB System RAM."
+elif [ "${TARGET_VRAM_GB}" -ge "${YCONF_VRAM_AUTOFIT_MIN_TARGET_GB}" ]; then
     GPU_LAYERS=auto
     CONTEXT_SIZE="${MAX_CTX}"
     echo "[*] Mode: Automatic GPU fit; remaining layers use system RAM."
@@ -462,7 +481,7 @@ else
     if [ "${WEIGHT_VRAM_GB}" -lt 1 ]; then WEIGHT_VRAM_GB=1; fi
     GPU_LAYERS=$(( (WEIGHT_VRAM_GB * TOTAL_LAYERS) / WEIGHT_TOTAL_GB ))
     if [ "${GPU_LAYERS}" -gt "${TOTAL_LAYERS}" ]; then GPU_LAYERS="${TOTAL_LAYERS}"; fi
-    CONTEXT_SIZE=16384
+    CONTEXT_SIZE="${MAX_CTX}"
     echo "[*] Mode: Dynamic Hybrid. ${GPU_LAYERS}/${TOTAL_LAYERS} layers, ${CONTEXT_SIZE} ctx."
 fi
 
@@ -474,7 +493,7 @@ CONTEXT_SIZE="${LLM_CTX:-${CONTEXT_SIZE}}"
 # reflect the real allocation behavior, so the actual load attempt is always
 # allowed to run. If the KV cache doesn't fit, llama.cpp fails at load and
 # the genuine error is printed on the cmd (see the post-launch diagnostics).
-if [ "${CONTEXT_SIZE}" -gt 262144 ] && [ "${GPU_LAYERS}" = "auto" ]; then
+if [ "${CONTEXT_SIZE}" -gt "${YCONF_VRAM_NOTE_CTX_TOKENS}" ] && [ "${GPU_LAYERS}" = "auto" ]; then
     echo "[i] Note: ctx ${CONTEXT_SIZE} exceeds the measured full-offload fit on this card"
     echo "[i]   (~23.7 GB used at 256k). Proceeding anyway — if the KV cache doesn't fit,"
     echo "[i]   llama.cpp will fail at load and the real error will be shown below."
@@ -486,7 +505,7 @@ fi
 # window across the slots, so with N slots each concurrent request gets
 # ~CONTEXT_SIZE/N tokens; total KV memory is roughly unchanged but per-request
 # headroom shrinks. Default 1 (single slot, full ctx per request).
-SLOTS="${LLM_SLOTS:-1}"
+SLOTS="${LLM_SLOTS:-${YCONF_VRAM_SLOTS_DEFAULT}}"
 if ! [[ "${SLOTS}" =~ ^[1-9][0-9]*$ ]]; then
     echo "[!] Invalid slot count: ${SLOTS}." >&2
     exit 1
@@ -519,8 +538,8 @@ fi
 
 # ---- VRAM-free wait (merged from start_qwen4.sh): prevents 'failed to fit
 # params' aborts when restarting quickly after a stop (23+ GB frees slowly). ----
-VRAM_FREE_MIB=2000
-VRAM_WAIT_S="${LLM_VRAM_WAIT:-180}"
+VRAM_FREE_MIB="${YCONF_VRAM_WAIT_FREE_MIB}"
+VRAM_WAIT_S="${LLM_VRAM_WAIT:-${YCONF_VRAM_WAIT_TIMEOUT_S}}"
 _elapsed=0
 while [ "${_elapsed}" -lt "${VRAM_WAIT_S}" ]; do
     USED=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null || echo 999999)
@@ -555,10 +574,13 @@ else
     NGL_ARGS=(-ngl "${GPU_LAYERS}")
 fi
 
+# Always-on llama-server flags from settings.yaml (server.always_flags).
+read -ra ALWAYS_ARGS <<< "${YCONF_SV_ALWAYS_FLAGS}"
+
 launch_server() {
     llama-server \
         --model "${ACTIVE_MODEL}" \
-        --alias "${MODEL_ALIAS},coder-primary" \
+        --alias "${MODEL_ALIAS},${YCONF_SV_ALIAS_SUFFIX}" \
         --host "${HOST}" \
         --port "${PORT}" \
         ${NGL_ARGS[@]+"${NGL_ARGS[@]}"} \
@@ -566,10 +588,8 @@ launch_server() {
         -np "${SLOTS}" \
         -ctk "${KV}" \
         -ctv "${KV}" \
-        -fa on \
+        ${ALWAYS_ARGS[@]+"${ALWAYS_ARGS[@]}"} \
         ${BS_ARGS[@]+"${BS_ARGS[@]}"} \
-        --cache-prompt \
-        --metrics \
         ${SPEC_ARGS[@]+"${SPEC_ARGS[@]}"} \
         ${MM_ARGS[@]+"${MM_ARGS[@]}"} \
         2>&1 | tee "${LOG}"
@@ -597,7 +617,7 @@ elif [ "${RC}" -ne 0 ]; then
     if [ -n "${oom_lines}" ]; then
         echo "[!] Failure reason (matched in ${LOG}):" >&2
         echo "${oom_lines}" >&2
-        if [ "${CONTEXT_SIZE}" -gt 262144 ]; then
+        if [ "${CONTEXT_SIZE}" -gt "${YCONF_VRAM_NOTE_CTX_TOKENS}" ]; then
             echo "[!] This looks like a VRAM overflow at ctx ${CONTEXT_SIZE}." >&2
             echo "[!] Fix options: lower the context window (e.g. LLM_CTX=256k)," >&2
             echo "[!]   partial offload (LLM_VRAM=16..20), or free VRAM from other processes." >&2

@@ -1,11 +1,11 @@
-# scripts/lcb_local_entry.py
+# scripts/eval/quality/lcb_local_entry.py
 # Entry point for running the upstream LiveCodeBench harness against a local
 # llama-server. LCB's LanguageModelStore only knows cloud models, so we
 # register the local model (OpenAIChat style -> OpenAIRunner, which talks to
 # $OPENAI_BASE_URL/v1/chat/completions) and delegate to LCB's main().
 #
 # MUST be run with CWD = repos/LiveCodeBench (LCB loads few-shot example
-# JSONs via repo-relative paths). Invoked by scripts/eval_livecodebench.sh.
+# JSONs via repo-relative paths). Invoked by scripts/eval/quality/eval_livecodebench.sh.
 import os
 from datetime import datetime
 

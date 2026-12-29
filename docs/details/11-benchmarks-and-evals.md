@@ -22,9 +22,9 @@ flowchart TD
 
 | Script | Role |
 |--------|------|
-| `scripts/bench_llm.py` | Sends standardized prompts to the API; reports prompt-eval tok/s, decode tok/s, tokens, wall time ([doc 04](04-inference-and-token-speed.md)) |
-| `scripts/benchmark_all.sh` | Runs the bench across all discovered models — the fleet-wide speed picture |
-| `scripts/bench_summary.py` | Aggregates runs into comparable tables |
+| `scripts/eval/speed/bench_llm.py` | Sends standardized prompts to the API; reports prompt-eval tok/s, decode tok/s, tokens, wall time ([doc 04](04-inference-and-token-speed.md)) |
+| `scripts/eval/speed/benchmark_all.sh` | Runs the bench across all discovered models — the fleet-wide speed picture |
+| `scripts/eval/speed/bench_summary.py` | Aggregates runs into comparable tables |
 
 Rules that keep numbers meaningful:
 
@@ -41,9 +41,9 @@ Rules that keep numbers meaningful:
 
 | Tool | What it measures |
 |------|------------------|
-| `scripts/eval_quality.sh` | lm-eval-harness tiers — academic benchmarks (reasoning, knowledge, code). Your recorded baseline: **HumanEval 0.84** |
-| `scripts/eval_livecodebench.sh` | LiveCodeBench — contamination-resistant competitive programming. Baseline: **LCB 0.5213** (Qwen4 IQ4_XS) |
-| `scripts/eval_dashboard.py` | Streamlit viewer on **:8501** — browses past results, auto-discovers models |
+| `scripts/eval/quality/eval_quality.sh` | lm-eval-harness tiers — academic benchmarks (reasoning, knowledge, code). Your recorded baseline: **HumanEval 0.84** |
+| `scripts/eval/quality/eval_livecodebench.sh` | LiveCodeBench — contamination-resistant competitive programming. Baseline: **LCB 0.5213** (Qwen4 IQ4_XS) |
+| `scripts/eval/eval_dashboard.py` | Streamlit viewer on **:8501** — browses past results, auto-discovers models |
 
 Why these two specifically:
 

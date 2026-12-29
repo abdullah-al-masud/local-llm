@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/benchmark.sh
+# scripts/eval/speed/benchmark.sh
 # ==============================================================================
 # Benchmark wrapper: runs the fixed workload suite (scripts/bench_llm.py)
 # against the live llama-server and saves a timestamped JSON result under
@@ -7,11 +7,11 @@
 # start_server.sh, so BENCH_MODEL can be a menu number or a substring.
 #
 # Usage:
-#   ./scripts/benchmark.sh baseline               # tag=baseline, standard suite
-#   ./scripts/benchmark.sh mtp --long             # extra args pass to bench_llm.py
-#   ./scripts/benchmark.sh --list                 # models discovered in MODEL_DIR
-#   ./scripts/benchmark.sh report [results-dir]   # cross-run / cross-model table
-#   ./scripts/benchmark.sh compare a.json b.json  # diff two runs (delegates)
+#   ./scripts/eval/speed/benchmark.sh baseline               # tag=baseline, standard suite
+#   ./scripts/eval/speed/benchmark.sh mtp --long             # extra args pass to bench_llm.py
+#   ./scripts/eval/speed/benchmark.sh --list                 # models discovered in MODEL_DIR
+#   ./scripts/eval/speed/benchmark.sh report [results-dir]   # cross-run / cross-model table
+#   ./scripts/eval/speed/benchmark.sh compare a.json b.json  # diff two runs (delegates)
 #
 # Env:
 #   BENCH_URL    server URL (default http://127.0.0.1:8080)
@@ -27,14 +27,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Shared, env-overridable paths: MODEL_DIR, REPO_ROOT, PATH (see env.sh).
 # shellcheck disable=SC1091
-source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/../../env.sh"
 
 URL="${BENCH_URL:-http://127.0.0.1:8080}"
 
 case "${1:-}" in
     compare) shift; exec python3 "${SCRIPT_DIR}/bench_llm.py" --compare "$@" ;;
     report)  shift; exec python3 "${SCRIPT_DIR}/bench_llm.py" --report "${1:-${REPO_ROOT}/benchmarks/results}" ;;
-    --list|-l|list) exec "${SCRIPT_DIR}/list_models.sh" ;;
+    --list|-l|list) exec "${SCRIPT_DIR}/../../list_models.sh" ;;
 esac
 
 TAG="${1:-run}"
@@ -66,7 +66,7 @@ fi
 # Resolve BENCH_MODEL through the shared discovery (number / substring / path).
 # Falls back to using the value verbatim (exact alias or server-side model name).
 MODEL_SPEC="${BENCH_MODEL:-qwen4-35b-a3b}"
-MODEL_ROW="$(python3 "${SCRIPT_DIR}/gguf_info.py" --all --resolve "${MODEL_SPEC}" "${MODEL_DIR}" 2>/dev/null || true)"
+MODEL_ROW="$(python3 "${SCRIPT_DIR}/../../gguf_info.py" --all --resolve "${MODEL_SPEC}" "${MODEL_DIR}" 2>/dev/null || true)"
 if [ -n "${MODEL_ROW}" ]; then
     # TSV column 8 is the alias list; the server registers "<alias>,coder-primary",
     # so target the base alias (before the first comma).

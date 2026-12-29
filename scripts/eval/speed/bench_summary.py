@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# scripts/bench_summary.py
+# scripts/eval/speed/bench_summary.py
 """Combine every saved benchmark run under benchmarks/results/ into ONE
 comparison table: prints a terminal summary and writes a CSV that opens
 directly in Excel/LibreOffice. Optional --xlsx also writes a real Excel
@@ -15,11 +15,11 @@ e.g. "35b"), then by fastest decode speed within the same size.
 Python 3.8+, stdlib only (same convention as bench_llm.py).
 
 Usage:
-  python3 scripts/bench_summary.py                  # -> benchmarks/results/benchmark_summary.csv
-  python3 scripts/bench_summary.py --out my.csv    # custom CSV path
-  python3 scripts/bench_summary.py --xlsx          # + <csv-basename>.xlsx (openpyxl)
-  python3 scripts/bench_summary.py OTHER_DIR       # results dir other than the default
-  python3 scripts/bench_summary.py --presentation  # + <csv-basename>_presentation.csv
+  python3 scripts/eval/speed/bench_summary.py                  # -> benchmarks/results/benchmark_summary.csv
+  python3 scripts/eval/speed/bench_summary.py --out my.csv    # custom CSV path
+  python3 scripts/eval/speed/bench_summary.py --xlsx          # + <csv-basename>.xlsx (openpyxl)
+  python3 scripts/eval/speed/bench_summary.py OTHER_DIR       # results dir other than the default
+  python3 scripts/eval/speed/bench_summary.py --presentation  # + <csv-basename>_presentation.csv
                                                    #   (README-friendly: business
                                                    #   column names, units, rounding)
 """
@@ -32,7 +32,7 @@ import os
 import re
 import sys
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 DEFAULT_RESULTS_DIR = os.path.join(REPO_ROOT, "benchmarks", "results")
 
 

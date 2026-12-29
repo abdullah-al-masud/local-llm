@@ -6,7 +6,7 @@ working local model, served on your own machine, chatting and coding inside
 **Cline** in VS Code.
 
 Once Cline works, you can ask Cline itself to help with the advanced parts
-(rules, autocomplete, systemd service) — that is what it is for.
+(rules, systemd service) — that is what it is for.
 
 **Total time estimate:** ~1–2 hours of waiting (mostly model download) plus
 ~30–60 minutes of actual work. **Disk needed:** ~35 GB free for the flagship
@@ -260,7 +260,6 @@ repository's docs and configure itself.
 | Upgrade | What it gives you | Where |
 |---|---|---|
 | Agent rules (`.clinerules/`) | Structured workflows, coding standards, skills | Copy `.clinerules/` into your project; see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §8 |
-| Tab autocomplete | A second tiny model (`:8081`) for instant completions | `scripts/start_autocomplete_server.sh` |
 | Auto-start at boot | Server runs as a systemd service | `configs/local-llm.service` + `scripts/service_manager.sh` |
 | Speed modes | Qwen4 already defaults to `maxspeed` (+24–61%); switch to `baseline` for ultra-deep sessions | `LLM_KV=baseline` with `start_server.sh` |
 
@@ -280,7 +279,7 @@ repository's docs and configure itself.
 | Everything is very slow (single-digit tok/s) | Model is running on CPU — the CUDA build failed in Step 3; rebuild |
 
 For deeper issues (crashes at long context, benchmark failures, etc.) see
-[FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §12 and
+[FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §11 and
 [docs/performance/](docs/performance/README.md).
 
 ---

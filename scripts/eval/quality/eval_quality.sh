@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# scripts/eval_quality.sh
+# scripts/eval/quality/eval_quality.sh
 # ==============================================================================
 # Quality-evaluation wrapper: runs lm-evaluation-harness tasks against the
 # LIVE llama-server (:8080, OpenAI-compatible /v1/completions) and saves a
 # timestamped result bundle under benchmarks/results/eval/<model-tag>/.
 #
 # This is the benchmark-level QUALITY gate (complementing the speed benchmarks
-# in scripts/benchmark*.sh and the greedy output-hash gate). See
+# in scripts/eval/speed/benchmark*.sh and the greedy output-hash gate). See
 # docs/EVALUATION.md for benchmark selection rationale, raw-harness usage,
 # and gotchas.
 #
 # Usage:
-#   ./scripts/eval_quality.sh smoke            # gsm8k --limit 5 (pipeline check)
-#   ./scripts/eval_quality.sh core             # humaneval, humaneval_plus, mbpp, gsm8k
-#   ./scripts/eval_quality.sh frontier         # gpqa_diamond, aime25, mmlu_pro, ifeval
-#   ./scripts/eval_quality.sh full             # core + gpqa_diamond + mmlu + ifeval
+#   ./scripts/eval/quality/eval_quality.sh smoke            # gsm8k --limit 5 (pipeline check)
+#   ./scripts/eval/quality/eval_quality.sh core             # humaneval, humaneval_plus, mbpp, gsm8k
+#   ./scripts/eval/quality/eval_quality.sh frontier         # gpqa_diamond, aime25, mmlu_pro, ifeval
+#   ./scripts/eval/quality/eval_quality.sh full             # core + gpqa_diamond + mmlu + ifeval
 #   EVAL_TASKS="humaneval mbpp" \
-#     ./scripts/eval_quality.sh custom         # arbitrary task list (dashboard)
-#   ./scripts/eval_quality.sh core --limit 20  # extra args pass to lm_eval
-#   ./scripts/eval_quality.sh --list-tasks     # show tier task lists
+#     ./scripts/eval/quality/eval_quality.sh custom         # arbitrary task list (dashboard)
+#   ./scripts/eval/quality/eval_quality.sh core --limit 20  # extra args pass to lm_eval
+#   ./scripts/eval/quality/eval_quality.sh --list-tasks     # show tier task lists
 #
 # Env:
 #   EVAL_PORT     server port            (default 8080)
@@ -41,8 +41,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=scripts/env.sh
-source "${SCRIPT_DIR}/env.sh"
+# shellcheck source=../../env.sh
+source "${SCRIPT_DIR}/../../env.sh"
 
 PORT="${EVAL_PORT:-8080}"
 MODEL="${EVAL_MODEL:-coder-primary}"
@@ -50,7 +50,7 @@ TOKENIZER="${EVAL_TOKENIZER:-${MODEL_DIR}/tokenizers/Qwen4-35B-A3B/tokenizer-com
 CONCURRENCY="${EVAL_CONCURRENCY:-2}"
 TIMEOUT="${EVAL_TIMEOUT:-900}"
 
-LM_EVAL="${SCRIPT_DIR}/../.venv-eval/bin/lm_eval"
+LM_EVAL="${SCRIPT_DIR}/../../.venv-eval/bin/lm_eval"
 
 # --- Tier definitions ---------------------------------------------------------
 TIER_SMOKE="gsm8k"
@@ -173,7 +173,7 @@ done
 # --- Result path --------------------------------------------------------------
 STAMP="$(date +%Y%m%dT%H%M%S)"
 TAG="$(echo "${MODEL}" | tr '[:upper:]' '[:lower:]')"
-OUT_DIR="${SCRIPT_DIR}/../benchmarks/results/eval/${TAG}/${STAMP}_${TIER_TAG}"
+OUT_DIR="${SCRIPT_DIR}/../../benchmarks/results/eval/${TAG}/${STAMP}_${TIER_TAG}"
 mkdir -p "${OUT_DIR}"
 
 echo "=== Quality eval: tier=${TIER} tasks=[${TASKS}] model=${MODEL} ==="
