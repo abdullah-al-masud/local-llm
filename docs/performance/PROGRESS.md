@@ -17,10 +17,10 @@
    instead of `failed to process speculative batch`. **F-002 → MITIGATED.**
    `maxspeed` (patched build) is the `start_server.sh` default again and is the
    live config (q4_0 KV + MTP n2 + `-bs`, 256k ctx, `--cache-prompt`).
-2. **Benchmark automation:** `scripts/benchmark_all.sh` (launches its own server
+2. **Benchmark automation:** `scripts/eval/speed/benchmark_all.sh` (launches its own server
    per discovered model, benches, regenerates `benchmark_summary.csv`),
-   `scripts/bench_summary.py` (`--presentation` CSV),
-   `scripts/update_readme_benchmarks.py` (syncs the README run table between
+   `scripts/eval/speed/bench_summary.py` (`--presentation` CSV),
+   `scripts/eval/speed/update_readme_benchmarks.py` (syncs the README run table between
    markers), `scripts/list_models.sh` + `scripts/gguf_info.py` (GGUF-header
    model auto-discovery — no hardcoded model list), `scripts/power_logger.py`
    (RAPL CPU power).
@@ -93,7 +93,7 @@ So q4_0 KV was the documented lever to make MTP fit the full 256k window.
 **What was done:**
 1. Edited `start_qwen4.sh` (3 edits: header, mode logic, launch flags). Syntax-checked.
 2. Stopped the live q8_0 server, started max-speed detached (`setsid`), validated.
-3. Benchmarked: `probe.py` + `bench_llm.py --tag maxspeed` (+ warm re-run) + `--compare`.
+3. Benchmarked: `probe.py` + `scripts/eval/speed/bench_llm.py --tag maxspeed` (+ warm re-run) + `--compare`.
 
 **Measured result (the win):** decode **+24% to +61%** vs baseline (warm runs;
 the cold first run measured +25–56%); probe peak
@@ -150,7 +150,7 @@ be validated (needle + code eval) before trusting deep-window recall.
 
 Full detail in [`RESEARCH_INFERENCE_SPEEDUPS.md`](../../RESEARCH_INFERENCE_SPEEDUPS.md). Summary:
 
-- **Task 1 — measurement harness** ([`scripts/bench_llm.py`](../../scripts/bench_llm.py)):
+- **Task 1 — measurement harness** ([`scripts/eval/speed/bench_llm.py`](../../scripts/eval/speed/bench_llm.py)):
   built the A/B guardrail harness (decode/TTFT/prefill/VRAM + greedy hashes +
   needle). *Methodology source:* `thc1006` audit (9.4 pp noise on identical configs
   → matched in-run baselines, fixed token caps) + `freetoken-mtp` (greedy-hash
@@ -191,4 +191,4 @@ Full detail in [`RESEARCH_INFERENCE_SPEEDUPS.md`](../../RESEARCH_INFERENCE_SPEED
 | `neerajdad123-byte/moe` (moex) | prompt-checkpointing + FA2 prefill patterns (Task 3) | [RESEARCH](../../RESEARCH_INFERENCE_SPEEDUPS.md) §4 |
 | llama.cpp upstream #27569 | draft-ctx inherits n_ctx — root cause of F-001 *and* F-002 | [FAILURES](FAILURES.md) |
 | llama.cpp upstream #34485 | decode latency wall is physical (~6% HBM bandwidth) | session 1; [RESEARCH](../../RESEARCH_INFERENCE_SPEEDUPS.md) |
-| [`scripts/bench_llm.py`](../../scripts/bench_llm.py) | the A/B measurement harness used for every result here | [BENCHMARKS](BENCHMARKS.md) |
+| [`scripts/eval/speed/bench_llm.py`](../../scripts/eval/speed/bench_llm.py) | the A/B measurement harness used for every result here | [BENCHMARKS](BENCHMARKS.md) |

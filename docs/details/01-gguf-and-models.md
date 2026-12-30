@@ -81,7 +81,7 @@ original Qwen4 models (tracked in the automation doc).
 
 ```mermaid
 flowchart LR
-    HF["Hugging Face<br/>(ggufs-org, unsloth,<br/>mradermacher, ...)"] -->|"hf download<br/>(scripts/download_hf.py)"| DL["~/hdd/local-llm/downloads/<br/>&lt;ModelDir&gt;/"]
+    HF["Hugging Face<br/>(ggufs-org, unsloth,<br/>mradermacher, ...)"] -->|"hf download<br/>(scripts/download_models.sh)"| DL["~/hdd/local-llm/downloads/<br/>&lt;ModelDir&gt;/"]
     DL --> SCAN["gguf_info.py<br/>recursive scan + header parse"]
     SCAN --> MENU["start_server.sh<br/>model menu"]
 ```

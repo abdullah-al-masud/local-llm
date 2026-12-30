@@ -1,14 +1,14 @@
 <!-- docs/performance/BENCHMARKS.md -->
 # Benchmarks — LLM Inference Performance
 
-> All speed numbers from `scripts/bench_llm.py` (server-side `timings` are
+> All speed numbers from `scripts/eval/speed/bench_llm.py` (server-side `timings` are
 > authoritative) and [`sudoingX/qwen4-35b-mtp`](https://github.com/sudoingX/qwen4-35b-mtp) `probe.py` (MTP acceptance; optional clone via `scripts/clone_reference_repos.sh`). Raw JSON in
 > [`../../benchmarks/results/`](../../benchmarks/results/). Hardware: RTX 3090 Ti
 > 24 GB, llama.cpp b13185, Qwen4-35B-A3B UD-IQ4_XS.
 
 ## Measurement methodology
 
-- **Harness:** [`scripts/bench_llm.py`](../../scripts/bench_llm.py) — 3 prompts
+- **Harness:** [`scripts/eval/speed/bench_llm.py`](../../scripts/eval/speed/bench_llm.py) — 3 prompts
   (`short_greedy` ≤128 tok, `code_greedy` ≤384 tok, `prefill_med` ~537 tok),
   greedy, fixed `max_tokens`, records decode t/s, TTFT, prefill t/s, VRAM, and a
   SHA-256 of the output for hash-equality checks. `--compare A.json B.json` diffs

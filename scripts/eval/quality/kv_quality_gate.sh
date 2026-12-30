@@ -27,7 +27,7 @@
 #       per-metric stderr so noise can be judged alongside the delta.
 #
 # Full procedure (server restarts, needle workload, interpretation):
-# docs/EVALUATION.md §8 "KV quality gate (Q3)".
+# docs/EVALUATION.md §4.1 "KV quality gate (Q3 — q4_0 vs q8_0)".
 #
 # Env:
 #   EVAL_PORT    server port (default: eval.port from settings.yaml)
@@ -148,7 +148,7 @@ case "${1:-}" in
     compare) shift; cmd_compare "$@" ;;
     *)
         echo "Usage: $0 {run <kv-type> [eval args...] | compare <dir-a> <dir-b> [--delta N]}" >&2
-        echo "See docs/EVALUATION.md §8 for the full Q3 procedure." >&2
+        echo "See docs/EVALUATION.md §4.1 for the full Q3 procedure." >&2
         exit 2
         ;;
 esac
