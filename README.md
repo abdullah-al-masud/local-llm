@@ -220,7 +220,7 @@ then copy `.clinerules/` into each project as above.
 | qwen3.8-27b-ud-q4_k_m-baseline | qwen3.8-27b-ud-q4_k_m | 2026-12-15 21:48 | 16384 | 50.1 | 0.26 | 50.0 | 0.16 | 1283.5 | 16.0 | yes |
 | qwen2.5-coder-1.5b-instruct-q8_0-baseline | qwen2.5-coder-1.5b-instruct-q8_0 | 2026-12-15 21:43 | 16384 | 312.9 | 0.01 | 319.8 | 0.01 | 12219.5 | 2.6 | no |
 
-> Generated from `benchmarks/results/benchmark_summary_presentation.csv` by `scripts/eval/speed/update_readme_benchmarks.py` — do not edit between the markers; refresh with `python3 scripts/bench_summary.py --presentation && python3 scripts/eval/speed/update_readme_benchmarks.py`.
+> Generated from `benchmarks/results/benchmark_summary_presentation.csv` by `scripts/eval/speed/update_readme_benchmarks.py` — do not edit between the markers; refresh with `python3 scripts/eval/speed/bench_summary.py --presentation && python3 scripts/eval/speed/update_readme_benchmarks.py`.
 
 <!-- benchmark-table:end -->
 

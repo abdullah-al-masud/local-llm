@@ -235,6 +235,24 @@ class TaskOverrideTests(unittest.TestCase):
         self.assertEqual(cfg["metric_list"][0]["metric"], "exact_match")
         self.assertEqual(cfg["generation_kwargs"]["max_gen_toks"], 32768)
 
+    def test_aime25_override_prompt_has_qwen4_chat_structure(self):
+        # Q1 fourth layer (2026-12-30): a bare "Question: X\nAnswer:" prompt
+        # never puts Qwen4 into assistant/thinking format — the model
+        # pattern-completes a stream of OTHER AIME problems (133 answers in
+        # one 32k-token generation). The prompt must mimic the server's chat
+        # rendering: reasoning-effort preamble + user turn + assistant marker
+        # + the begin-of-thinking prefill (server tokenizes it as a real
+        # special token — verified live).
+        cfg = self._load("aime25.yaml")
+        text = cfg["doc_to_text"]
+        self.assertIn("Reasoning effort is set to high.", text)
+        self.assertIn("{{problem}}", text)
+        self.assertIn("assistant\n", text)
+        self.assertIn("\x3cthink\x3e", text)
+        # The end-of-thinking token must NOT be a stop: answers are generated
+        # after it (only the model's EOS token stops the server, by default).
+        self.assertNotIn("\x3c/think\x3e", cfg["generation_kwargs"]["until"])
+
     def test_aime25_override_process_results_is_importable_spec(self):
         cfg = self._load("aime25.yaml")
         # No utils.py lives next to the override; the spec must resolve via

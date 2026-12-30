@@ -18,6 +18,18 @@
 #   eos_token in /props); llama-server also stops at its own EOS by default,
 #   so no explicit EOS stop string is needed in `until`.
 #
+#   The doc_to_text also lacked the model's chat structure: a bare
+#   "Question: X\nAnswer:" completion prompt never puts Qwen4 into its
+#   assistant/thinking format, so the model pattern-completes a stream of
+#   OTHER AIME problems (observed: 133 answers in one 32k-token generation,
+#   2026-12-30). The prompt below mimics the server's chat rendering
+#   (verified via AutoTokenizer.apply_chat_template): system preamble +
+#   user turn + "assistant\n" + the  thinking prefill. The server
+#   tokenizes the embedded  as a real special token (verified live), the
+#   model reasons, answers, and stops at its EOS (, id 248046 — the
+#    token 248045 does NOT stop generation, so answers after thinking
+#   survive).
+#
 #   NOTE — the other half of the 0/30 result was a HARNESS bug, not a task
 #   bug: lm-eval's APIModel defaults to max_length=2048, so
 #   max_context_len = 2047 - 32768 < 0 and every short prompt was sliced to
@@ -33,7 +45,7 @@ output_type: generate_until
 training_split: test
 fewshot_split: test
 test_split: test
-doc_to_text: "Question: {{problem}}\nAnswer:"
+doc_to_text: "Reasoning effort is set to high.\nQuestion: {{problem}}\nAnswer:\nassistant\n<think>"
 doc_to_target: "{{answer}}"
 # Resolved via the package-import fallback (no utils.py next to this YAML).
 process_results: !function lm_eval.tasks.aime.utils.process_results

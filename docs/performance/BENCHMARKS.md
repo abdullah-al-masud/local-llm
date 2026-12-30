@@ -40,10 +40,10 @@
 
 ## Roster benchmark (2026-12-15, all discovered models, ctx 16384)
 
-Batch run via `./scripts/benchmark_all.sh` (fresh `llama-server` per model,
+Batch run via `./scripts/eval/speed/benchmark_all.sh` (fresh `llama-server` per model,
 harness defaults: `-ngl 99`, `-c 16384`, q8_0 KV). Source:
 `benchmarks/results/benchmark_summary_presentation.csv`; the README run table is
-synced from the same CSV by `scripts/update_readme_benchmarks.py`.
+synced from the same CSV by `scripts/eval/speed/update_readme_benchmarks.py`.
 
 | Model (tag) | Short decode | Code decode | Cold prefill (~2–3k tok) | Peak VRAM | Hash-stable |
 |---|---|---|---|---|---|
