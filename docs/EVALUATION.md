@@ -35,8 +35,8 @@ harness (v0.4.14.dev0, 221 task dirs).
 | **Reasoning (grad-level)** | `gpqa_diamond_cot_n_shot` | accuracy, 5-shot CoT | Graduate-level QA (OpenAI GPQA, "Google-proof" questions); Diamond subset is the recognized hard split. |
 | **Knowledge** | `mmlu_flan_n_shot` (or per-subject) | accuracy, 5-shot | Broad knowledge sanity check; cheap and universally reported. |
 | **Instruction following** | `ifeval` | prompt-level strict accuracy | Measures whether the model obeys format/constraint instructions — directly relevant to agent use. |
-| | **Frontier math** | `aime25` | exact_match, 0-shot | AIME 2025 (30 problems) — the competition-math benchmark frontier labs report alongside HLE/GPQA. |
-| | **Frontier knowledge** | `mmlu_pro` | exact_match, 5-shot, 14 subjects | MMLU-Pro (12,032 items) — the harder successor to MMLU reported in most 2025–2026 model cards. |
+| **Frontier math** | `aime25` | exact_match, 0-shot | AIME 2025 (30 problems) — the competition-math benchmark frontier labs report alongside HLE/GPQA. |
+| **Frontier knowledge** | `mmlu_pro` | exact_match, 5-shot, 14 subjects | MMLU-Pro (12,032 items) — the harder successor to MMLU reported in most 2025–2026 model cards. |
 
 **Deliberately excluded (for now):**
 - `gpqa_diamond_*` — `Idavidrein/gpqa` is a **gated** HF dataset (verified

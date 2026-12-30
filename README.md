@@ -260,8 +260,8 @@ clones of external repos are recreated with `scripts/clone_reference_repos.sh`.
 
 | Resource | Link | Used for |
 |---|---|---|
-| | `unsloth/Qwen4-35B-A3B-GGUF` | https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF | **Primary model** — UD-IQ4_XS flagship, UD-IQ3_S fallback; also ships `mmproj-F16.gguf` (vision projector) |
-| | `Qwen/Qwen2.5-Coder-32B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct-GGUF | Dense agent model (Q4_K_M) |
+| `unsloth/Qwen4-35B-A3B-GGUF` | https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF | **Primary model** — UD-IQ4_XS flagship, UD-IQ3_S fallback; also ships `mmproj-F16.gguf` (vision projector) |
+| `Qwen/Qwen2.5-Coder-32B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct-GGUF | Dense agent model (Q4_K_M) |
 | `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` | https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF | Small/fast model (Q8_0, FIM) |
 | `unsloth/DeepSeek-R1-Distill-Qwen-32B-GGUF` | https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-32B-GGUF | Deep-reasoning model (Q4_K_M) |
 
