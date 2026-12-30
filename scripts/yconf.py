@@ -4,10 +4,11 @@
 # YAML config bridge: reads configs/settings.yaml + configs/models.yaml and
 # serves them to bash scripts (shell-eval assignments / line output) and to
 # Python callers (--json). Single source of truth for:
-#   - server host/port/alias/flags, VRAM policy, speed-mode profiles
-#   - benchmark / gpu-fit-test defaults
+#   - server host/port/alias/flags, VRAM policy, speed-mode profiles,
+#     on-disk paths (paths:), benchmark / eval defaults
 #   - model-dependent registry (alias, default ctx, speed default, VRAM
-#     target, vision/DFlash, eval tokenizer, search dirs) + download recipes
+#     target, vision/DFlash, eval tokenizer, per-model dir:/search_dirs)
+#     + download recipes (dest_dir / linked model dir)
 #
 # Usage:
 #   yconf.py get <dotted.path> [--file settings|models]
@@ -113,6 +114,7 @@ def _q(value):
 _SHELL_PREFIXES = {
     "server": "SV",
     "defaults": "DEF",
+    "paths": "PATHS",
     "vram": "VRAM",
     "vision": "VISION",
     "bench": "BENCH",
@@ -277,6 +279,12 @@ def model_config(path, name, alias):
     vram_target = _entry_field(entry, defaults, "vram_target_gb")
     tok_repo, tok_include, tok_local = _tokenizer_fields(entry)
 
+    # Per-model canonical on-disk directory (e.g. an SSD mount for a hot
+    # model). Empty = the model lives under MODEL_DIR like everything else.
+    model_dir = ""
+    if entry is not None and entry.get("dir"):
+        model_dir = os.path.expanduser(str(entry["dir"]))
+
     return "\n".join([
         "YCONF_MC_ID=%s" % _q(entry.get("id", "") if entry else ""),
         "YCONF_MC_CTX_SET=%s" % _q(ctx_set),
@@ -289,6 +297,7 @@ def model_config(path, name, alias):
             (entry or {}).get("dflash_hint", "") if entry else ""),
         "YCONF_MC_SPEED_MODE=%s" % _q(speed_mode),
         "YCONF_MC_VRAM_TARGET_GB=%s" % _q(vram_target),
+        "YCONF_MC_DIR=%s" % _q(model_dir),
         "YCONF_MC_TOK_REPO=%s" % _q(tok_repo),
         "YCONF_MC_TOK_INCLUDE=%s" % _q(tok_include),
         "YCONF_MC_TOK_LOCAL=%s" % _q(tok_local),
@@ -296,16 +305,21 @@ def model_config(path, name, alias):
 
 
 def search_dirs():
-    """All registry-declared extra model directories (expanduser'd, deduped).
+    """All registry-declared model directories (expanduser'd, deduped).
 
-    scripts/start_server.sh, list_models.sh and the benchmark scripts scan
-    MODEL_DIR plus these roots, so models can live on different disks (SSD for
-    hot models, HDD for bulk) purely via configs/models.yaml.
+    Each entry's canonical `dir:` plus its extra `search_dirs:` — scripts/
+    start_server.sh, list_models.sh and the benchmark scripts scan MODEL_DIR
+    plus these roots, so models can live on different disks (SSD for hot
+    models, HDD for bulk) purely via configs/models.yaml.
     """
     models_cfg = load_models()
     seen = []
     for entry in models_cfg.get("models") or []:
-        for d in entry.get("search_dirs") or []:
+        declared = []
+        if entry.get("dir"):
+            declared.append(str(entry["dir"]))
+        declared.extend(entry.get("search_dirs") or [])
+        for d in declared:
             d = os.path.expanduser(str(d))
             if d not in seen:
                 seen.append(d)
@@ -357,10 +371,12 @@ def _downloads(models_cfg):
     return entries, by_id
 
 
-def _expand_files(by_id, download_id, seen=None):
+def _expand_files(by_id, models_by_id, download_id, seen=None):
     """Recursively expand bundles; returns [(repo, file, dest), ...] in order.
 
-    `dest` is the recipe's optional dest_dir ("" = MODEL_DIR, the default).
+    `dest` is where the file downloads to: the recipe's optional `dest_dir`,
+    else the canonical `dir:` of the model linked via the recipe's optional
+    `model:` field, else "" (= MODEL_DIR, the default).
     """
     seen = seen or set()
     if download_id in seen:
@@ -372,11 +388,16 @@ def _expand_files(by_id, download_id, seen=None):
     if "includes" in entry:
         files = []
         for child in entry["includes"]:
-            files.extend(_expand_files(by_id, child, seen))
+            files.extend(_expand_files(by_id, models_by_id, child, seen))
         return files
     repo = entry.get("repo")
     files = entry.get("files") or []
-    dest = entry.get("dest_dir", "")
+    dest = entry.get("dest_dir") or ""
+    if not dest and entry.get("model"):
+        linked = models_by_id.get(entry["model"])
+        if linked is not None and linked.get("dir"):
+            dest = str(linked["dir"])
+    dest = os.path.expanduser(dest) if dest else ""
     if not repo or not files:
         raise ConfigError("download '%s' needs 'repo' and 'files'" % download_id)
     return [(repo, f, dest) for f in files]
@@ -398,9 +419,13 @@ def download_id(index):
 
 
 def download_files(download_id_):
-    _, by_id = _downloads(load_models())
+    models_cfg = load_models()
+    _, by_id = _downloads(models_cfg)
+    models_by_id = {e.get("id"): e for e in (models_cfg.get("models") or [])
+                    if e.get("id")}
     return "\n".join("%s\t%s\t%s" % (repo, f, dest or "")
-                     for repo, f, dest in _expand_files(by_id, download_id_))
+                     for repo, f, dest
+                     in _expand_files(by_id, models_by_id, download_id_))
 
 
 # ---- validation ---------------------------------------------------------------
@@ -444,6 +469,17 @@ def validate():
             warnings.append(
                 "settings.yaml: eval.max_length=%d leaves no room for "
                 "aime25's 32768-token generation budget" % ev["max_length"])
+        # paths: is optional (env.sh falls back to built-in defaults when
+        # absent); when present it must map names to strings.
+        paths = settings.get("paths")
+        if paths is not None:
+            if not isinstance(paths, dict):
+                errors.append("settings.yaml: 'paths' must be a mapping")
+            else:
+                for pkey, pval in paths.items():
+                    if not isinstance(pval, str):
+                        errors.append("settings.yaml: paths.%s must be a string"
+                                      % pkey)
 
     by_id = {}
     if models_cfg is not None:
@@ -489,6 +525,15 @@ def validate():
                         isinstance(d, str) for d in entry["search_dirs"]):
                     errors.append("models.yaml: %s 'search_dirs' must be a list "
                                   "of strings" % label)
+            if "dir" in entry:
+                if not isinstance(entry["dir"], str):
+                    errors.append("models.yaml: %s 'dir' must be a string" % label)
+                elif not (entry["dir"].startswith("/")
+                          or entry["dir"].startswith("~")):
+                    warnings.append(
+                        "models.yaml: %s 'dir' is neither absolute nor "
+                        "~-rooted: '%s' (discovery may not find it)"
+                        % (label, entry["dir"]))
             if "tokenizer" in entry:
                 tok = entry["tokenizer"]
                 if not isinstance(tok, dict) or not all(
@@ -514,12 +559,20 @@ def validate():
                             warnings.append(
                                 "models.yaml: duplicate match pattern '%s' on "
                                 "'%s' and '%s'" % (p1, eid, other.get("id")))
-        # Bundles must reference existing ids.
+        # Bundles must reference existing ids; `model:` links must resolve.
         for entry in (models_cfg.get("downloads") or []):
             for child in entry.get("includes") or []:
                 if child not in by_id:
                     errors.append("models.yaml: bundle '%s' includes unknown id '%s'"
                                   % (entry.get("id"), child))
+            if "model" in entry:
+                if not isinstance(entry["model"], str):
+                    errors.append("models.yaml: download '%s' 'model' must be "
+                                  "a string" % entry.get("id"))
+                elif entry["model"] not in seen_ids:
+                    errors.append("models.yaml: download '%s' links unknown "
+                                  "model id '%s'" % (entry.get("id"),
+                                                     entry["model"]))
             if "dest_dir" in entry and not isinstance(entry["dest_dir"], str):
                 errors.append("models.yaml: download '%s' dest_dir must be a string"
                               % entry.get("id"))
@@ -605,9 +658,11 @@ def main(argv=None):
                 entry = _match_model(models_cfg, args.path, args.name, args.alias)
                 defaults = models_cfg.get("defaults") or {}
                 tok_repo, tok_include, tok_local = _tokenizer_fields(entry)
+                entry_dir = (entry or {}).get("dir")
                 print(json.dumps({
                     "id": entry.get("id") if entry else None,
                     "matched": entry is not None,
+                    "dir": os.path.expanduser(str(entry_dir)) if entry_dir else "",
                     "ctx_default": (entry or {}).get(
                         "default_ctx", defaults.get("ctx_tokens")),
                     "ctx_note": (entry or {}).get("ctx_note", ""),

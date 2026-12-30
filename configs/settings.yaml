@@ -8,12 +8,13 @@
 #   python3 scripts/yconf.py validate                    # sanity check
 #
 # Precedence for every value: environment variable (LLM_*/BENCH_*) -> this
-# file -> built-in default in the script. Machine-specific paths (where models
-# live, where binaries are) stay in config.env — see config.env.example.
+# file -> built-in default in the script. Machine-specific deviations (a
+# different disk layout on another machine) go in config.env, which overrides
+# the portable `paths:` defaults below — see config.env.example.
 #
-# To change behaviour (ports, VRAM policy, speed-mode profiles, per-tool
-# defaults): edit here, no script changes needed. Run `yconf.py validate`
-# after editing.
+# To change behaviour (ports, VRAM policy, speed-mode profiles, disk layout,
+# per-tool defaults): edit here, no script changes needed. Run
+# `yconf.py validate` after editing.
 # ==============================================================================
 
 server:
@@ -31,6 +32,23 @@ defaults:
   ctx_tokens: 262144
   # Default speed mode when LLM_KV is unset and no interactive menu runs.
   speed_mode: "maxspeed"
+
+# On-disk layout (machine paths). Portable `~` values, expanded by
+# scripts/env.sh. Precedence per path: LOCAL_LLM_* env var -> config.env ->
+# this section -> script built-in default. To speed up first load/prefill,
+# give hot models their own fast-disk directory via `dir:` in
+# configs/models.yaml (discovery scans those roots automatically) instead of
+# moving the whole roster here.
+paths:
+  # Where GGUF model files live (~70 GB for the full roster; NVMe/SSD helps
+  # initial load into VRAM).
+  model_dir: "~/hdd/local-llm/downloads"
+  # llama.cpp git checkout used to build llama-server / llama-cli.
+  llama_cpp_dir: "~/local-llm-bin/llama.cpp"
+  # Where llama-server logs are written.
+  log_dir: "~"
+  # Directory holding the llama-server / llama-cli binaries (on PATH).
+  bin_dir: "~/.local/bin"
 
 vram:
   # Target VRAM (GB) when LLM_VRAM is unset and Enter is pressed at the prompt.

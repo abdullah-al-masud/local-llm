@@ -71,6 +71,16 @@ class ShellSettingsTests(unittest.TestCase):
         self.assertGreater(int(out.split("YCONF_EVAL_MAX_LENGTH=")[1].split()[0]),
                            32768)
 
+    def test_paths_section_is_emitted(self):
+        # env.sh resolves MODEL_DIR / LLAMA_CPP_DIR / LOG_DIR / BIN_DIR from
+        # these (precedence: env var -> config.env -> paths: -> built-in).
+        out = yconf.shell_settings()
+        for var in ("YCONF_PATHS_MODEL_DIR", "YCONF_PATHS_LLAMA_CPP_DIR",
+                    "YCONF_PATHS_LOG_DIR", "YCONF_PATHS_BIN_DIR"):
+            self.assertIn(var + "=", out)
+        # Portable ~ values stay unexpanded here; scripts/env.sh expands them.
+        self.assertIn("~/hdd/local-llm/downloads", out)
+
 
 class SpeedProfileTests(unittest.TestCase):
     def test_maxspeed_profile_args(self):
@@ -153,6 +163,29 @@ class ModelRegistryTests(unittest.TestCase):
         ids = {row.split("\t")[0] for row in rows}
         self.assertIn("qwen4-35b-a3b", ids)
 
+    def test_model_dir_field_resolution(self):
+        # Per-model canonical dir: (models.yaml `dir:`) is reported by
+        # model-config as YCONF_MC_DIR. The reference registry leaves dir:
+        # unset (everything under MODEL_DIR), so the field resolves empty.
+        out = yconf.model_config("/hdd/x/Qwen4-35B-A3B.gguf", "Qwen4-35B-A3B", "")
+        self.assertIn("YCONF_MC_DIR=''", out)
+        out = yconf.model_config("/m/text.gguf", "text", "text")
+        self.assertIn("YCONF_MC_DIR=''", out)
+
+    def test_search_dirs_includes_model_dir(self):
+        # A declared `dir:` joins the search roots ahead of `search_dirs:` —
+        # this is how a hot model on an SSD is discovered without touching
+        # MODEL_DIR. Exercised against a synthetic registry.
+        original = yconf.load_models
+        yconf.load_models = lambda: {"models": [
+            {"id": "m1", "dir": "~/ssd/m1", "search_dirs": ["/extra/m1"]},
+        ]}
+        try:
+            roots = yconf.search_dirs().splitlines()
+        finally:
+            yconf.load_models = original
+        self.assertEqual(roots, [os.path.expanduser("~/ssd/m1"), "/extra/m1"])
+
     def test_tokenizer_for_served_model(self):
         # G1: eval tokenizer pairing resolves from the registry by GGUF path —
         # the served alias may be a machine-wide suffix ('coder-primary') that
@@ -196,6 +229,28 @@ class DownloadRecipeTests(unittest.TestCase):
     def test_unknown_download_id_raises(self):
         with self.assertRaises(yconf.ConfigError):
             yconf.download_files("does-not-exist")
+
+    def test_expand_files_model_link_dest(self):
+        # Recipe-level `model: <id>` link: the download destination falls back
+        # to the linked model's canonical `dir:` (an explicit `dest_dir` on
+        # the recipe still wins; neither -> "" = MODEL_DIR).
+        by_id = {
+            "r1": {"id": "r1", "repo": "org/repo", "files": ["a.gguf"],
+                   "model": "m1"},
+            "r2": {"id": "r2", "repo": "org/repo", "files": ["b.gguf"],
+                   "dest_dir": "/explicit", "model": "m1"},
+            "r3": {"id": "r3", "repo": "org/repo", "files": ["c.gguf"]},
+        }
+        models_by_id = {"m1": {"id": "m1", "dir": "~/ssd/m1"}}
+        self.assertEqual(
+            yconf._expand_files(by_id, models_by_id, "r1"),
+            [("org/repo", "a.gguf", os.path.expanduser("~/ssd/m1"))])
+        self.assertEqual(
+            yconf._expand_files(by_id, models_by_id, "r2"),
+            [("org/repo", "b.gguf", "/explicit")])
+        self.assertEqual(
+            yconf._expand_files(by_id, models_by_id, "r3"),
+            [("org/repo", "c.gguf", "")])
 
 
 class TaskOverrideTests(unittest.TestCase):

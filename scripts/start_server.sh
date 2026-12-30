@@ -233,7 +233,7 @@ fi
 eval "$(python3 "${SCRIPT_DIR}/yconf.py" model-config \
     --path "${ACTIVE_MODEL}" --name "${MODEL_NAME}" --alias "${MODEL_ALIAS}")" || exit 1
 if [ -n "${YCONF_MC_ID}" ]; then
-    echo "[*] Model registry entry: ${YCONF_MC_ID} (ctx default ${YCONF_MC_CTX_DEFAULT}, speed default ${YCONF_MC_SPEED_MODE:-<settings>}, VRAM target ${YCONF_MC_VRAM_TARGET_GB:-<settings>} GB, shared-mmproj ${YCONF_MC_VISION_SHARED}, dflash ${YCONF_MC_DFLASH})"
+    echo "[*] Model registry entry: ${YCONF_MC_ID} (ctx default ${YCONF_MC_CTX_DEFAULT}, dir ${YCONF_MC_DIR:-<MODEL_DIR>}, speed default ${YCONF_MC_SPEED_MODE:-<settings>}, VRAM target ${YCONF_MC_VRAM_TARGET_GB:-<settings>} GB, shared-mmproj ${YCONF_MC_VISION_SHARED}, dflash ${YCONF_MC_DFLASH})"
 fi
 
 # Registry per-model speed default (models.yaml `default_speed:`) — applies

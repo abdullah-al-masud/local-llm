@@ -6,8 +6,9 @@
 # The unit (configs/local-llm.service) is a TEMPLATE: it execs
 # scripts/start_server.sh with Environment=LLM_* lines, so the service uses
 # the same config/registry/flag logic as an interactive launch. `install`
-# renders the placeholders from this repo's location + your config.env /
-# configs/*.yaml (overridable via LLM_MODEL/LLM_VRAM/LLM_CTX/LLM_KV env).
+# renders the placeholders from this repo's location + the SERVED MODEL's
+# registry entry (configs/models.yaml) with configs/settings.yaml fallbacks
+# (overridable via LLM_MODEL/LLM_VRAM/LLM_CTX/LLM_KV env).
 # ==============================================================================
 
 set -euo pipefail
@@ -24,9 +25,10 @@ if [ ! -f "${SERVICE_SRC}" ]; then
 fi
 
 # Render the template: substitute __REPO_ROOT__ and the four LLM_* defaults
-# that make start_server.sh fully non-interactive under systemd.
+# that make start_server.sh fully non-interactive under systemd. VRAM/ctx/
+# speed defaults come from the served model's registry entry when it has one.
 render_unit() {
-    local model vram ctx kv
+    local model vram ctx kv mc
     model="${LLM_MODEL:-}"
     if [ -z "${model}" ]; then
         if [ -t 0 ]; then
@@ -38,9 +40,14 @@ render_unit() {
             return 1
         fi
     fi
-    vram="${LLM_VRAM:-$(python3 "${REPO_ROOT}/scripts/yconf.py" get vram.default_target_gb)}"
-    ctx="${LLM_CTX:-$(python3 "${REPO_ROOT}/scripts/yconf.py" get defaults.ctx_tokens)}"
-    kv="${LLM_KV:-$(python3 "${REPO_ROOT}/scripts/yconf.py" get defaults.speed_mode)}"
+    # Registry-aware defaults: model-config matches name/alias/path substrings,
+    # so an unknown model yields empty MC_* fields and the settings.yaml
+    # fallbacks apply. LLM_* env still overrides everything.
+    mc="$(python3 "${REPO_ROOT}/scripts/yconf.py" model-config --name "${model}" 2>/dev/null || true)"
+    eval "${mc}"
+    vram="${LLM_VRAM:-${YCONF_MC_VRAM_TARGET_GB:-$(python3 "${REPO_ROOT}/scripts/yconf.py" get vram.default_target_gb)}}"
+    ctx="${LLM_CTX:-${YCONF_MC_CTX_DEFAULT:-$(python3 "${REPO_ROOT}/scripts/yconf.py" get defaults.ctx_tokens)}}"
+    kv="${LLM_KV:-${YCONF_MC_SPEED_MODE:-$(python3 "${REPO_ROOT}/scripts/yconf.py" get defaults.speed_mode)}}"
     sed -e "s|__REPO_ROOT__|${REPO_ROOT}|g" \
         -e "s|__LLM_MODEL__|${model}|g" \
         -e "s|__LLM_VRAM__|${vram}|g" \

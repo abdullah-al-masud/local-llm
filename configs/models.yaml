@@ -36,7 +36,9 @@
 #   downloads: fetch recipes for scripts/download_models.sh. Each entry lists
 #              the HF repo + files (shards and companions). Bundles reference
 #              other ids via `includes`. Optional `dest_dir` sends a recipe
-#              somewhere other than MODEL_DIR (e.g. an SSD for hot models).
+#              somewhere other than MODEL_DIR (e.g. an SSD for hot models);
+#              optional `model: <id>` targets that registry entry's `dir:`
+#              instead (an explicit `dest_dir` wins over the link).
 #
 # PER-MODEL FIELDS (all optional; sensible fallbacks apply when omitted):
 #
@@ -75,6 +77,12 @@
 #                    list_models.sh, benchmark scripts) scans MODEL_DIR plus
 #                    every declared search_dir. MACHINE-LOCAL — leave unset
 #                    on other machines or point them at your own layout.
+#   dir              the model's CANONICAL on-disk directory (absolute or ~
+#                    path, e.g. an SSD mount for a hot model). Discovery scans
+#                    it automatically (it joins the search roots), download
+#                    recipes can target it via their optional `model:` field,
+#                    and start_server.sh reports it at launch. MACHINE-LOCAL —
+#                    leave unset to keep the model under MODEL_DIR.
 #
 # ADDING A NEW MODEL:
 #   1. Append a `downloads:` entry (repo + exact file paths in the repo;
@@ -112,6 +120,10 @@ models:
     default_speed: "maxspeed"
     # Measured fit on the reference 24 GB card (>= autofit_min -> auto-fit).
     vram_target_gb: 24
+    # Canonical on-disk directory for this model's files (discovery scans it;
+    # download recipes can target it via `model:`). Uncomment and point at an
+    # SSD to cut first-load/prefill time for the hot model, e.g.:
+    # dir: "~/ssd/local-llm/hot/qwen4-35b-a3b"
     # Search the MODEL_DIR root for the shared mmproj-F16.gguf projector too.
     vision_shared_dir: true
     # Eval tokenizer (Q1-verified: tokenizer-compat dir already on disk).
@@ -204,7 +216,9 @@ downloads:
       - "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
       - "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
       - "mmproj-F16.gguf"
-    # dest_dir: "/ssd/local-llm/models"   # optional: keep hot models off the HDD
+    # Download destination overrides (optional):
+    # model: "qwen4-35b-a3b"              # -> the model entry's `dir:` (when set)
+    # dest_dir: "/ssd/local-llm/models"   # explicit dir wins over the model link
 
   - id: "qwen4-35b-a3b-iq3s"
     label: "Qwen4-35B-A3B UD-IQ3_S only (~27.8 GB, high-speed 3-bit; partial offload on 24 GB) + vision projector"
