@@ -8,10 +8,18 @@ working local model, served on your own machine, chatting and coding inside
 Once Cline works, you can ask Cline itself to help with the advanced parts
 (rules, systemd service) — that is what it is for.
 
-**Total time estimate:** ~1–2 hours of waiting (mostly model download) plus
-~30–60 minutes of actual work. **Disk needed:** ~35 GB free for the flagship
-model. **GPU needed:** NVIDIA with 24 GB VRAM for the flagship model
-(16 GB+ works with smaller models — see Step 4).
+**Total time estimate:** ~30–60 minutes of actual work plus waiting (the
+starter model is a ~1.8 GB download — minutes on a typical connection).
+**Disk needed:** ~2 GB for the starter model (~35 GB more only if you later
+add the flagship). **GPU needed:** none strictly — the starter model runs
+CPU-only; any NVIDIA GPU makes it faster (24 GB VRAM unlocks the flagship —
+see Step 4).
+
+**Strategy: start small and safe.** This guide first gets the *smallest*
+model (Qwen2.5-Coder-1.5B, ~1.8 GB) hosted and chatting end-to-end, so you
+prove the whole pipeline — build → download → serve → verify → Cline — with
+minimal risk. Once that works, upgrading to larger models is a menu pick
+away (Step 4 table, Step 9).
 
 ---
 
@@ -48,6 +56,12 @@ You should see your GPU listed with its memory (e.g. `24564MiB`). If this
 command fails, install the NVIDIA driver for your distribution first
 (Ubuntu: `sudo ubuntu-drivers install`, then reboot).
 
+> **No NVIDIA GPU?** CPU-only mode is supported: the starter model (Step 4)
+> runs entirely in system RAM (plan on ~8 GB free). Skip the CUDA toolkit in
+> Step 1.2 and build llama.cpp without CUDA using the appendix commands at
+> the end — then enter `0` at the server's VRAM prompt (Step 5). Everything
+> else in this guide is identical.
+
 ### 1.2 Install build tools and the CUDA toolkit
 
 ```bash
@@ -65,6 +79,9 @@ If `nvcc` is not found, install it following NVIDIA's official guide for
 your distro: <https://developer.nvidia.com/cuda-downloads> (version 11.8 or
 newer). **This is the step most people skip — without CUDA, llama.cpp cannot
 use your GPU and everything runs painfully slow on the CPU.**
+
+> CPU-only machine: skip this step entirely and build without CUDA
+> (appendix at the end).
 
 ### 1.3 Install the Hugging Face download tool
 
@@ -91,21 +108,25 @@ The repository contains helper scripts that do the fiddly parts for you
 defaults). You can also do everything manually — the manual commands are
 shown in the appendix at the end.
 
-### Configure your paths
+### Configure your paths (optional — the defaults work)
+
+Machine paths live in the `paths:` section of `configs/settings.yaml`. The
+checked-in defaults suit a standard Linux install, so **you can skip this
+step entirely** and come back only if your disk layout differs:
 
 ```bash
-cp config.env.example config.env
-nano config.env        # or any editor you like
+nano configs/settings.yaml   # edit the paths: section
 ```
 
-Set the four variables to where things should live on **your** machine:
-
-| Variable | What it is | Suggested |
+| Key | What it is | Suggested |
 |---|---|---|
-| `LOCAL_LLM_MODEL_DIR` | where model files download to | any drive with ~35 GB free — an HDD is fine (default: `~/hdd/local-llm/downloads`) |
-| `LOCAL_LLM_LLAMA_CPP_DIR` | where llama.cpp is cloned & built | any folder, e.g. `~/local-llm-bin/llama.cpp` |
-| `LOCAL_LLM_LOG_DIR` | where server logs go | `~` is fine |
-| `LOCAL_LLM_BIN_DIR` | where the `llama-server` binary is symlinked | `~/.local/bin` |
+| `model_dir` | where model files download to | any drive with ~2 GB free for the starter model — an HDD is fine (default: `~/hdd/local-llm/downloads`) |
+| `llama_cpp_dir` | where llama.cpp is cloned & built | any folder, e.g. `~/local-llm-bin/llama.cpp` |
+| `log_dir` | where server logs go | `~` is fine |
+| `bin_dir` | where the `llama-server` binary is symlinked | `~/.local/bin` |
+
+Resolution order: environment variable → `config.env` (optional per-machine
+override, gitignored) → `configs/settings.yaml` `paths:` → built-in default.
 
 > **Storage speed barely matters:** the model is loaded into VRAM at start-up
 > and inference never touches the disk afterwards. An SSD/NVMe drive only
@@ -143,25 +164,35 @@ You should see a version string like `v1.1.1-dev (b13185-...)`.
 
 ---
 
-## Step 4 — Download a model
+## Step 4 — Download a model (start small!)
+
+Download the **starter model** first — Qwen2.5-Coder-1.5B Q8_0, ~1.8 GB. It
+is small, safe, quick to download (minutes), and runs on any GPU *or
+CPU-only*. The goal of this step is to prove the pipeline, not to get the
+best model:
 
 ```bash
-./scripts/download_models.sh
+./scripts/download_models.sh qwen25-coder-1.5b-q8_0
+# (or run ./scripts/download_models.sh and pick the 1.5B entry from the menu)
 ```
 
-An interactive menu appears. Which one to pick:
+Once it is served and chatting (Steps 5–8), upgrade whenever you like —
+`./scripts/download_models.sh` shows the full interactive menu:
 
-| Your GPU | Pick | Why |
-|---|---|---|
-| 24 GB VRAM (e.g. RTX 3090/3090 Ti/4090) | **Option 5 — Qwen4-35B-A3B UD-IQ4_XS** (~29.8 GB) | Best quality; the flagship of this setup |
-| 16–20 GB VRAM | Option 2 — Qwen2.5-Coder-32B Q4_K_M (~19.8 GB) | Good dense coder that fits |
-| Just experimenting | Option 4 — Qwen2.5-Coder-1.5B Q8_0 (~1.8 GB) | Tiny; fast to download, much weaker |
+| # | Model | Size | Pick when |
+|---|---|---|---|
+| 4 | **Qwen2.5-Coder-1.5B Q8_0** | ~1.8 GB | **Starter — any machine, GPU or CPU-only** |
+| 2 | Qwen2.5-Coder-32B Q4_K_M | ~19.8 GB | 16 GB+ VRAM: dense daily-driver agent |
+| 3 | DeepSeek-R1-Distill-Qwen-32B Q4_K_M | ~19.8 GB | deep-reasoning specialist (`…` thinking tokens) |
+| 5 | **Qwen4-35B-A3B UD-IQ4_XS** | ~29.8 GB | 24 GB VRAM: the flagship (MTP max-speed, 256k ctx, vision) |
+| 6 | Qwen4-35B-A3B UD-IQ3_S | ~27.8 GB | flagship at tighter VRAM (partial offload) |
+| 7 | Muse-Glimmer-1.5-30B Q4_K_XL | ~15.7 GB | 24 GB VRAM alternative: DFlash draft + vision projector |
+| 1 | All models | ~71 GB | everything above in one go |
 
-(The rest of the menu: Option 1 downloads the whole roster ~71 GB, Option 3 is
-DeepSeek-R1-Distill-Qwen-32B for deep reasoning, Option 6 is the 3-bit Qwen4
-fallback for tighter VRAM.)
-
-The download takes a while (30 GB on a typical connection: 30 min–3 h).
+Options 1, 5 and 6 also fetch `mmproj-F16.gguf` (~0.9 GB) — the vision
+projector for Qwen4's image inputs; option 7 fetches Muse-Glimmer's own
+projector + DFlash draft. Bigger downloads take time (30 GB on a typical
+connection: 30 min–3 h).
 
 ---
 
@@ -171,9 +202,18 @@ The download takes a while (30 GB on a typical connection: 30 min–3 h).
 ./scripts/start_server.sh
 ```
 
-The script asks which model to run and how much VRAM to use, then starts
-`llama-server`. When it reports the health check as OK, the API is live on
-`http://127.0.0.1:8080`.
+The script auto-discovers your downloaded model(s), asks which to run, then
+asks how much VRAM to allocate:
+
+- **GPU machine:** enter your free VRAM in GB (e.g. `20`), or press Enter for
+  the model's registry default (full-card auto-fit on the reference machine).
+- **CPU-only machine (or no GPU):** enter `0` — the server runs 100% in
+  system RAM. The 1.5B starter model is comfortable here (~8 GB RAM).
+
+The launcher applies per-model defaults from the `configs/models.yaml`
+registry (context window, speed mode, VRAM target) — for the starter model
+that means a sane context and the stable `baseline` mode automatically. When
+it reports the health check as OK, the API is live on `http://127.0.0.1:8080`.
 
 > **Speed modes come by default:** for the flagship Qwen4 the launcher
 > defaults to **`maxspeed`** — embedded MTP speculative decoding (+24–61%
@@ -259,9 +299,12 @@ repository's docs and configure itself.
 
 | Upgrade | What it gives you | Where |
 |---|---|---|
+| Bigger models | The pipeline you just proved works identically for any model — download a larger one (Step 4 table) and the registry applies its tuned defaults | `configs/models.yaml`, `./scripts/download_models.sh` |
 | Agent rules (`.clinerules/`) | Structured workflows, coding standards, skills | Copy `.clinerules/` into your project; see [FULL_SETUP_GUIDE.md](FULL_SETUP_GUIDE.md) §8 |
-| Auto-start at boot | Server runs as a systemd service | `configs/local-llm.service` + `scripts/service_manager.sh` |
-| Speed modes | Qwen4 already defaults to `maxspeed` (+24–61%); switch to `baseline` for ultra-deep sessions | `LLM_KV=baseline` with `start_server.sh` |
+| Auto-start at boot | Server runs as a systemd service (unit rendered from the served model's registry entry) | `configs/local-llm.service` + `scripts/service_manager.sh` |
+| Speed modes | Qwen4 already defaults to `maxspeed` (+24–61%); `ngram` works on any model; force `baseline` anywhere with `LLM_KV=baseline` | [docs/SPEED_MODES_AND_AUTOMATION.md](docs/SPEED_MODES_AND_AUTOMATION.md) |
+| Measure speed | Reproducible A/B benchmark harness with output-hash guardrails | `./scripts/eval/speed/benchmark.sh <tag>` |
+| Measure quality | Dataset evals (gsm8k, humaneval, mbpp, LiveCodeBench, …) + Streamlit dashboard | `./scripts/eval/quality/eval_quality.sh smoke`; [docs/EVALUATION.md](docs/EVALUATION.md) |
 
 ---
 
@@ -269,7 +312,7 @@ repository's docs and configure itself.
 
 | Symptom | Fix |
 |---|---|
-| `nvidia-smi` not found | NVIDIA driver not installed — see Step 1.1 |
+| `nvidia-smi` not found | NVIDIA driver not installed — see Step 1.1. **No GPU at all?** Use the CPU-only path: appendix build with `-DGGML_CUDA=OFF`, starter model, enter `0` at the VRAM prompt |
 | Build fails with CUDA errors | CUDA toolkit missing/mismatched — see Step 1.2 |
 | `llama-server: command not found` | The build script's symlink dir isn't on your PATH — open a new terminal, or add `~/.local/bin` to PATH |
 | Server exits with "failed to fit params" / OOM | Model too big for your VRAM — pick a smaller model in Step 4, or lower the context the launcher asks for |
@@ -300,7 +343,19 @@ ln -sf ~/local-llm-bin/llama.cpp/build/bin/llama-cli   ~/.local/bin/llama-cli
 # (CMAKE_CUDA_ARCHITECTURES: 86 = RTX 30-series, 89 = RTX 40-series,
 #  90 = H100. Check your GPU generation.)
 
-# 2. Download the flagship model
+# 1b. CPU-only build instead (no NVIDIA GPU — replace -DGGML_CUDA=ON with OFF):
+# cmake -B build -DGGML_CUDA=OFF
+# cmake --build build --config Release -j"$(nproc)" --target llama-server llama-cli
+# Serve the starter model with 0 GPU layers (-ngl 0):
+# llama-server --model ~/hdd/local-llm/downloads/qwen2.5-coder-1.5b-instruct-q8_0.gguf \
+#   --alias starter --host 127.0.0.1 --port 8080 -ngl 0 -c 32768 -np 1 --cache-prompt
+
+# 2. Download the STARTER model first (~1.8 GB — proves the pipeline)
+hf download Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF \
+  --include "qwen2.5-coder-1.5b-instruct-q8_0.gguf" \
+  --local-dir ~/hdd/local-llm/downloads
+
+# 2b. Download the flagship model (once the pipeline is proven)
 hf download unsloth/Qwen4-35B-A3B-GGUF \
   --include "UD-IQ4_XS/*" \
   --local-dir ~/hdd/local-llm/downloads

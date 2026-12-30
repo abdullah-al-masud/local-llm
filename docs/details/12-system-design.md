@@ -99,7 +99,7 @@ the 256k/q4_0/maxspeed configuration (~23.7 GB measured).
 flowchart LR
     A["download GGUF<br/>into downloads/"] --> B["gguf_info.py picks it up<br/>automatically (no code change)"]
     B --> C{"architecture known<br/>by current build?"}
-    C -- yes --> D["selectable in menu;<br/>speed mode per IS_QWEN4<br/>until Layer A lands"]
+    C -- yes --> D["selectable in menu;<br/>speed mode per capability probe<br/>+ registry default_speed"]
     C -- no --> E["needs newer llama.cpp build<br/>(upgrade pipeline below)"]
 ```
 
@@ -118,8 +118,8 @@ with >5% regression flagging. Full design and rationale:
 |----------------|--------------|
 | Discovery, menu, ctx input, VRAM modes, OOM retry, fail-fast | ✅ already model-agnostic |
 | Benchmarks & evals (API-based) | ✅ work against any loaded model |
-| Speed mode selection | ⚠️ Qwen4-gated today → capability probe (Layer A) |
-| MTP / draft speculation | ❌ per-family by nature (MTP heads, DFlash, DSpark) |
+| Speed mode selection | ✅ capability-gated (tensor probe) + registry `default_speed` |
+| MTP / draft speculation | ✅ probe detects draft weights in any GGUF; DFlash companions auto-attach; ngram anywhere |
 | Architecture support | ❌ binary-side only — needs newer llama.cpp |
 | Upgrade automation | 🔜 Layer B design complete, not yet implemented |
 
@@ -200,10 +200,12 @@ occurrence a five-minute diagnosis instead of an afternoon.
 | **+ measurement** | bench/eval scripts + dashboard | tuning sessions, upgrade validation |
 
 Portability glue: `scripts/env.sh` resolves machine-specific paths
-(env var → `config.env` → default), so the same scripts run on a different
-disk layout or machine without edits — the reason this repo claims to be
-hardware-agnostic despite being developed on one testbed
-([README scope note](../../README.md)).
+(env var → `config.env` → `configs/settings.yaml` `paths:` → default) and
+the `configs/models.yaml` registry supplies per-model behavior, so the same
+scripts run on a different disk layout or machine without edits — the reason
+this repo claims to be hardware-agnostic despite being developed on one
+testbed ([README scope note](../../README.md),
+[doc 13](13-yaml-configuration.md)).
 
 ## Deep dive: what "done" looks like for an upgrade
 

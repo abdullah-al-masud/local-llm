@@ -1,6 +1,6 @@
 # Local Agentic LLM Code Studio
 
-![Local Agentic LLM Code Studio — animated system flow: launcher and model discovery feed an OpenAI-compatible llama.cpp server on :8080 with full GPU offload (hybrid RAM overflow), serving agentic clients, with speed benchmarks, quality evals, and a results dashboard wired in](docs/details/assets/system-flow.gif)
+![Local Agentic LLM Code Studio — animated system flow: the YAML config registry and model discovery feed the launcher, which serves an OpenAI-compatible llama.cpp server on :8080 with full GPU offload (hybrid RAM overflow) to agentic clients, with speed benchmarks, quality evals, and a results dashboard wired in](docs/details/assets/system-flow.gif)
 
 A reusable system architecture for running open-weight LLMs locally as a
 practical coding-assistant service: model download, inference server, agentic
@@ -34,9 +34,10 @@ between them:
   double-pass SHA-256 output-hash guardrails, dataset quality benchmarks
   (lm-evaluation-harness + LiveCodeBench + Streamlit dashboard), GPU
   power/temperature logging, and README auto-sync of results.
-- **LLM service automation** — one launcher serving multiple models, systemd
-  service templates, and portable machine-specific path resolution so the
-  stack runs unattended.
+- **LLM service automation** — one launcher serving multiple models from a
+  YAML model registry, a registry-aware systemd service template, and
+  portable machine-specific path resolution (env → `config.env` →
+  `configs/settings.yaml` → defaults) so the stack runs unattended.
 
 **What it demonstrates:** local open-weight models can deliver a genuinely
 usable LLM service experience — responsive generation, long-context agent
@@ -74,8 +75,8 @@ workflow → optimization → measurement → automation:
 | **Benchmarking** | **Reproducible benchmarks** | A/B harness with greedy output-hash guardrails, server-side timings, `--compare`/`--report`, cache-protection guards, GPU thermal/power logging, README auto-sync | `scripts/eval/speed/bench_llm.py`, `scripts/eval/speed/benchmark.sh`, `scripts/eval/speed/benchmark_all.sh`, `scripts/eval/speed/update_readme_benchmarks.py`, `scripts/power_logger.py` |
 | **Benchmarking** | **Quality evaluation** | Dataset benchmarks against the live server: lm-evaluation-harness tiers (smoke/core/frontier/full — gsm8k, humaneval(+), mbpp, mmlu_pro, aime25, ifeval) + LiveCodeBench via its own harness + a Streamlit dashboard to queue/track runs — quality gate alongside speed | `scripts/eval/quality/eval_quality.sh`, `scripts/eval/quality/eval_livecodebench.sh`, `scripts/eval/eval_dashboard.sh`, `docs/EVALUATION.md` |
 | **Benchmarking** | **Failure memory** | Numbered failure reports with raw log evidence, root cause, and status — never silently fixed | `docs/performance/FAILURES.md` |
-| **Service automation** | **Multi-model service** | One launcher serving any discovered model, systemd service templates, and a service manager — the stack runs unattended | `scripts/service_manager.sh`, `configs/`, `DAILY_WORKFLOW.md` |
-| **Portability** | **Portable paths** | Every script resolves machine-specific paths via env var → `config.env` → default — adapt the stack to your disk layout without editing scripts | `scripts/env.sh`, `config.env.example` |
+| **Service automation** | **Multi-model service** | One launcher serving any discovered model from the YAML registry; the systemd unit is rendered registry-aware (per-model VRAM/ctx/speed) — the stack runs unattended | `scripts/service_manager.sh`, `configs/`, `DAILY_WORKFLOW.md` |
+| **Portability** | **Portable paths & config** | Machine paths resolve env var → `config.env` → `configs/settings.yaml` (`paths:`) → built-in default; per-model behavior (ctx, speed default, VRAM target, on-disk `dir:`) lives in the `configs/models.yaml` registry — adapt the stack to your machine without editing scripts | `scripts/env.sh`, `configs/settings.yaml`, `configs/models.yaml`, `scripts/yconf.py` |
 
 ---
 
@@ -85,7 +86,7 @@ workflow → optimization → measurement → automation:
 
 | Component | Minimum | Reference |
 |---|---|---|
-| GPU | NVIDIA, 16 GB+ VRAM (Ampere sm_86+ recommended) | RTX 3090 Ti 24 GB |
+| GPU | NVIDIA, 16 GB+ VRAM (Ampere sm_86+ recommended) for the flagship; the starter model runs on any GPU — or CPU-only (see Quick start) | RTX 3090 Ti 24 GB |
 | RAM | 32 GB (64 GB allows hybrid offload of bigger models) | 64 GB |
 | Disk | ~75 GB free for weights (any disk — an HDD works; NVMe/SSD only shortens load time) | 4 TB HDD |
 | OS / drivers | Linux + NVIDIA driver (CUDA 11.8+ toolkit for building) | Ubuntu, CUDA 11.8 |
@@ -97,32 +98,61 @@ workflow → optimization → measurement → automation:
 > a manual, no-assistance walkthrough from a bare Linux machine to a working
 > model chatting in Cline.
 
+**Phase 1 — start small and safe.** Prove the whole pipeline (build →
+download → serve → verify → Cline) with the smallest model first: a ~1.8 GB
+download and minutes of setup, on any NVIDIA GPU *or CPU-only*.
+
 ```bash
 # 1. Get this repository
 git clone <your-fork-url> local-llm && cd local-llm
 
-# 2. Point the scripts at your machine's paths (models, llama.cpp, logs)
-cp config.env.example config.env
-$EDITOR config.env
+# 2. (Optional) point the scripts at your machine's paths. The checked-in
+#    defaults work as-is; to change them edit the `paths:` section of
+#    configs/settings.yaml (model_dir, llama_cpp_dir, log_dir, bin_dir).
+#    config.env is an OPTIONAL per-machine override layered on top.
 
 # 3. Build llama.cpp with CUDA (auto-applies the MTP draft-ctx patch)
 ./scripts/install_llama_cpp.sh
 
-# 4. Download model weights (~30 GB for the Qwen4 flagship)
-./scripts/download_models.sh        # interactive menu; pick Qwen4 UD-IQ4_XS
+# 4. Download the STARTER model (~1.8 GB — Qwen2.5-Coder-1.5B Q8_0)
+./scripts/download_models.sh qwen25-coder-1.5b-q8_0
 
-# 5. Serve (OpenAI-compatible API on :8080)
-./scripts/start_server.sh           # interactive: models auto-discovered from
-                                    # LOCAL_LLM_MODEL_DIR (./scripts/list_models.sh)
-#   or non-interactive (LLM_MODEL = menu number, name/alias substring, or GGUF path):
-LLM_MODEL=qwen4 LLM_KV=baseline ./scripts/start_server.sh
+# 5. Serve (OpenAI-compatible API on :8080). At the VRAM prompt enter your
+#    GPU size in GB — or 0 for CPU-only mode (no GPU required).
+./scripts/start_server.sh
 
-#   ...or with vision (image inputs; needs mmproj-F16.gguf, see download menu):
-LLM_MODEL=qwen4 LLM_VISION=1 ./scripts/start_server.sh
-
-# 6. Verify
+# 6. Verify: /models listing, a test completion, VRAM snapshot
 ./scripts/test_server.sh
 ```
+
+Then connect Cline (next section) and have a first conversation. The full
+manual walkthrough — screenshots, CPU-only build, troubleshooting — is
+[GETTING_STARTED.md](GETTING_STARTED.md).
+
+**Phase 2 — go bigger once the pipeline is proven.** Pick by your hardware:
+
+| Your machine | Model (download-recipe id) | Size | Notes |
+|---|---|---|---|
+| No GPU (CPU-only) | `qwen25-coder-1.5b-q8_0` | ~1.8 GB | Enter `0` at the VRAM prompt; ~8 GB RAM minimum; build llama.cpp with `-DGGML_CUDA=OFF` (Getting Started appendix) |
+| Any small GPU (≤8 GB) | `qwen25-coder-1.5b-q8_0` | ~1.8 GB | Fully in VRAM; measured ~310 tok/s |
+| 16–20 GB VRAM | `qwen25-coder-32b-q4km` | ~19.8 GB | Dense daily-driver agent; hybrid RAM offload |
+| 24 GB VRAM | `qwen4-35b-a3b-iq4xs` | ~29.8 GB | **Flagship:** MTP `maxspeed` mode, 256k ctx, vision via `mmproj-F16.gguf` |
+| 24 GB VRAM (alternative) | `muse-glimmer-30b-q4kxl` | ~15.7 GB | DFlash draft speculation + its own vision projector |
+
+```bash
+# Example: add the flagship after the starter model works
+./scripts/download_models.sh qwen4-35b-a3b-iq4xs    # interactive menu works too
+LLM_MODEL=qwen4 ./scripts/start_server.sh          # registry defaults apply
+                                                   # (256k ctx, maxspeed, 24 GB)
+#   ...or with vision (image inputs; needs mmproj-F16.gguf, see download menu):
+LLM_MODEL=qwen4 LLM_VISION=1 ./scripts/start_server.sh
+```
+
+The launcher is **registry-aware**: `configs/models.yaml` supplies per-model
+defaults (context, speed mode, VRAM target, aliases, on-disk `dir:`), and
+`configs/settings.yaml` supplies machine policy (paths, speed-profile
+definitions, VRAM mechanics). Any GGUF you drop into the model dir is
+discovered and served even without a registry entry.
 
 ### Connect your editor
 
@@ -304,6 +334,8 @@ clones of external repos are recreated with `scripts/clone_reference_repos.sh`.
 | [MODEL_SELECTION_MATRIX.md](MODEL_SELECTION_MATRIX.md) | Which model to run when (roster + quant + speeds for 24 GB) |
 | [RESEARCH_INFERENCE_SPEEDUPS.md](RESEARCH_INFERENCE_SPEEDUPS.md) | Research foundation: every technique evaluated, verdicts, retry ladder |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | Quality-eval guide: benchmark selection (lm-eval tiers, LiveCodeBench), raw-harness usage, gotchas, dashboard |
+| [docs/SPEED_MODES_AND_AUTOMATION.md](docs/SPEED_MODES_AND_AUTOMATION.md) | Speed-mode system (baseline/maxspeed/ngram), capability-gated modes, registry, automation roadmap |
+| [docs/details/](docs/details/README.md) | Building-block deep dives 01–13 (GGUF, quantization, KV cache, MTP, benchmarks, YAML config) + the animated system diagram |
 | [docs/performance/README.md](docs/performance/README.md) | Live performance status, benchmark tables, numbered failure records |
 | [docs/RESOURCES.md](docs/RESOURCES.md) | Curated catalog of external repos, models, and tools referenced |
 | [patches/README.md](patches/README.md) | What the llama.cpp MTP patch does, how to apply/remove/tune it |
@@ -320,7 +352,7 @@ local-llm/
 ├── RESEARCH_INFERENCE_SPEEDUPS.md ← optimization research + verdicts
 ├── config.env.example            ← OPTIONAL: copy to config.env (gitignored) only to override default paths
 ├── .clinerules/                  ← agent rules, workflows & skills (the deliverable)
-├── configs/                      ← systemd unit template + backup client config
+├── configs/                      ← settings.yaml (machine policy + paths) + models.yaml (model registry) + systemd unit template
 ├── assets/                       ← README hero figure (SVG)
 ├── scripts/                      ← build, download, launch, service tooling
 │   ├── env.sh                    ← shared portable-path resolver used by all scripts
@@ -328,8 +360,10 @@ local-llm/
 ├── patches/                      ← local patches to external projects (llama.cpp MTP cap)
 ├── benchmarks/results/           ← machine-readable JSON from every benchmark run
 ├── docs/
+│   ├── details/                  ← building-block deep dives 01–13 + animated system flow
 │   ├── performance/              ← live status, benchmarks, failures (F-001/F-002), diagrams
 │   ├── EVALUATION.md             ← quality-eval guide: lm-eval tiers, LiveCodeBench, dashboard
+│   ├── SPEED_MODES_AND_AUTOMATION.md ← speed-mode system + automation roadmap
 │   ├── RESOURCES.md              ← curated catalog of every external resource used
 │   └── recommended-repos.csv     ← broader machine-readable repo catalog
 └── repos/                        ← OPTIONAL external clones (gitignored; see below)
@@ -352,4 +386,9 @@ Nothing in this repo is committed that belongs to someone else:
   the resource catalog) is already committed here.
 
 All machine-specific paths are resolved through `scripts/env.sh`:
-environment variable → `config.env` → default. See `config.env.example`.
+environment variable → `config.env` → `configs/settings.yaml` (`paths:`) →
+built-in default. Machine paths normally live in `configs/settings.yaml`;
+`config.env` is an optional per-machine override (see `config.env.example`).
+Per-model behavior (context, speed default, VRAM target, on-disk `dir:`)
+lives in the `configs/models.yaml` registry — see
+[docs/details/13-yaml-configuration.md](docs/details/13-yaml-configuration.md).

@@ -6,8 +6,9 @@
 > **New to local LLMs?** Follow [GETTING_STARTED.md](GETTING_STARTED.md) first —
 > a manual, no-assistance walkthrough. This guide is the full reference.
 >
-> Every machine-specific path in this guide is a variable from `config.env`
-> (see Phase 1). Defaults shown match the reference machine.
+> Machine-specific paths are configured in `configs/settings.yaml` (`paths:`)
+> with optional per-machine overrides via `config.env` (see Phase 1).
+> Defaults shown match the reference machine.
 
 ## Table of contents
 1. [Overview & architectural decisions](#1-overview--architectural-decisions)
@@ -42,12 +43,14 @@
 | `maxspeed` | embedded MTP (`--spec-type draft-mtp`, n-max 2) + q4_0 KV + `-bs` | **Launcher default.** Fastest (+24–61% decode); requires the draft-ctx patch for deep contexts (F-002) |
 | `ngram` | `--spec-type ngram-mod`, q8_0 KV | VRAM-neutral; tested neutral/negative at long context |
 
-**Default behavior:** `scripts/start_server.sh` starts Qwen4 in `maxspeed`
-mode and the interactive menu preselects it, so newcomers get the MTP speed
-benefit out of the box. F-002 caveat: the MTP draft context can exhaust VRAM
-at ~130k-token depth; the Phase 2 patch turns that crash into graceful
-degradation to baseline speed. For guaranteed deep-session behavior use
-`LLM_KV=baseline` or llama.cpp b13200+.
+**Default behavior:** `scripts/start_server.sh` applies the per-model
+registry entry (`configs/models.yaml`): Qwen4 defaults to `maxspeed` — MTP
+draft weights are verified by a capability probe (`gguf_info.py --caps`
+tensor scan), not by a name heuristic — other registered models default to
+`baseline`, and `ngram` is available for any model. F-002 caveat: the MTP
+draft context can exhaust VRAM at ~130k-token depth; the Phase 2 patch turns
+that crash into graceful degradation to baseline speed. For guaranteed
+deep-session behavior use `LLM_KV=baseline` or llama.cpp b13200+.
 
 Measured decode curve and all evidence: [`docs/performance/`](docs/performance/README.md).
 
@@ -91,25 +94,32 @@ pipx install aider-chat
 ```bash
 git clone <your-fork-url> ~/workspace/local-llm   # or any location
 cd ~/workspace/local-llm
-
-cp config.env.example config.env
-$EDITOR config.env
 ```
 
-`config.env` controls where everything lives (all scripts resolve paths through
-`scripts/env.sh`: env var → `config.env` → default):
+Machine paths live in the `paths:` section of `configs/settings.yaml` — the
+checked-in defaults suit a standard install, so editing is **optional**:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `LOCAL_LLM_MODEL_DIR` | `~/hdd/local-llm/downloads` | GGUF weights (any disk — an HDD is fine) |
-| `LOCAL_LLM_LLAMA_CPP_DIR` | `~/local-llm-bin/llama.cpp` | llama.cpp checkout that gets built |
-| `LOCAL_LLM_LOG_DIR` | `~` | where `llama-server*.log` files go |
-| `LOCAL_LLM_BIN_DIR` | `~/.local/bin` | where `llama-server`/`llama-cli` binaries are symlinked (must be on `PATH`) |
+```bash
+$EDITOR configs/settings.yaml    # only if your disk layout differs
+```
+
+| `paths:` key | Env var override | Default | Meaning |
+|---|---|---|---|
+| `model_dir` | `LOCAL_LLM_MODEL_DIR` | `~/hdd/local-llm/downloads` | GGUF weights (any disk — an HDD is fine) |
+| `llama_cpp_dir` | `LOCAL_LLM_LLAMA_CPP_DIR` | `~/local-llm-bin/llama.cpp` | llama.cpp checkout that gets built |
+| `log_dir` | `LOCAL_LLM_LOG_DIR` | `~` | where `llama-server*.log` files go |
+| `bin_dir` | `LOCAL_LLM_BIN_DIR` | `~/.local/bin` | where `llama-server`/`llama-cli` binaries are symlinked (must be on `PATH`) |
+
+All scripts resolve paths through `scripts/env.sh`: **env var → `config.env`
+(optional, gitignored) → `configs/settings.yaml` `paths:` → built-in
+default**. Per-model behavior (aliases, context default, speed-mode default,
+VRAM target, extra search dirs / canonical on-disk `dir:`) lives in the
+`configs/models.yaml` registry — see
+[docs/details/13-yaml-configuration.md](docs/details/13-yaml-configuration.md).
 
 > Weights can live on a spinning disk: disk speed only affects how long the
 > ~30 GB GGUF takes to load into VRAM at start-up — inference speed afterwards
 > is identical on any disk. The default `~/hdd/...` path is an HDD by design.
-> `config.env` is gitignored — your paths never leak into a commit.
 >
 > The llama.cpp build lives in your home directory (`~/local-llm-bin/llama.cpp`
 > by default) — no root-level `/home/local-llm-bin/` path is needed anywhere.
@@ -167,10 +177,16 @@ Interactive menu (`./scripts/download_models.sh`) offers:
 | 4 | Qwen2.5-Coder-1.5B Q8_0 | ~1.8 GB | Small/fast model for quick tests |
 | 5 | **Qwen4-35B-A3B UD-IQ4_XS** | **~29.8 GB** | **Flagship (recommended)** |
 | 6 | Qwen4-35B-A3B UD-IQ3_S | ~27.8 GB | Fallback 3-bit |
+| 7 | Muse-Glimmer-1.5-30B UD-Q4_K_XL | ~15.7 GB | + DFlash draft (~1.9 GB) + vision projector |
 
 Options 1, 5 and 6 also fetch `mmproj-F16.gguf` (~0.9 GB, repo root) — the
 vision projector for Qwen4's multimodal (image) input. It is quant-agnostic:
-one copy serves every Qwen4 quant on the machine.
+one copy serves every Qwen4 quant on the machine. Option 7 fetches
+Muse-Glimmer's own BF16 projector + DFlash draft model.
+
+> **First time here?** Start with option 4 (Qwen2.5-Coder-1.5B, ~1.8 GB) to
+> prove the pipeline end-to-end, then move up the table —
+> [GETTING_STARTED.md](GETTING_STARTED.md) walks through it.
 
 Manual equivalent for the flagship:
 ```bash
@@ -198,7 +214,7 @@ LLM_MODEL=qwen4 LLM_VISION=1 ./scripts/start_server.sh      # Qwen4 + image inpu
 ```
 
 Behavior worth knowing:
-- **Model discovery:** the menu is built at runtime from `LOCAL_LLM_MODEL_DIR` by reading GGUF headers only (`scripts/gguf_info.py`; see the roster with `./scripts/list_models.sh`). No hardcoded model list — any GGUF you place there is offered, split shards included. `LLM_MODEL` accepts a menu number, a case-insensitive substring of name/alias/path, or a GGUF file path; when a substring matches several quantizations of the same model, the largest file wins.
+- **Model discovery:** the menu is built at runtime from `LOCAL_LLM_MODEL_DIR` by reading GGUF headers only (`scripts/gguf_info.py`; see the roster with `./scripts/list_models.sh`). No hardcoded model list — any GGUF you place there is offered, split shards included. `LLM_MODEL` accepts a menu number, a case-insensitive substring of name/alias/path, or a GGUF file path; when a substring matches several quantizations of the same model, the largest file wins. Per-model behavior (aliases, ctx/speed/VRAM defaults, extra search dirs, canonical `dir:`) comes from the `configs/models.yaml` registry when a matching entry exists; roots declared there (or via `dir:`) join the scan.
 - **Already-running guard:** refuses to start if a `llama-server` exists (prints its PID).
 - **VRAM-free wait:** 23+ GB frees slowly after a stop; the script waits (up to 180 s, `LLM_VRAM_WAIT`) instead of aborting with "failed to fit params".
 - **Offload:** the default full-card target uses llama.cpp auto-fit, which may place layers in system RAM. Smaller VRAM targets use an estimated fixed layer count; they are not hard memory limits. Reduce `LLM_CTX` if the chosen context still does not fit.
@@ -280,16 +296,20 @@ fetches the upstream sources under gitignored `repos/`.
 
 For boot-time auto-start instead of manual launches:
 
-1. **Edit `configs/local-llm.service`** — replace the three machine-specific
-   paths (`WorkingDirectory`, binary, `--model`). systemd user units don't
-   source `config.env`, so paths must be literal.
-2. Install & manage:
+1. **Install & manage** — `service_manager.sh install` renders the template
+   (`configs/local-llm.service`) into `~/.config/systemd/user/`, substituting
+   the repo path and the `LLM_*` defaults from your `configs/models.yaml`
+   registry entry + `configs/settings.yaml` (override with
+   `LLM_MODEL=... LLM_VRAM=... ./scripts/service_manager.sh install`; it
+   prompts for the model when unset):
 ```bash
-./scripts/service_manager.sh install    # copy to ~/.config/systemd/user + enable
+./scripts/service_manager.sh install    # render + enable on boot
 ./scripts/service_manager.sh start|stop|restart|status|logs
 ```
-Note: the service template runs the Qwen2.5-32B dense model at 32k ctx as a
-known-good example; for the Qwen4 flagship, replicate the flags from §6.2.
+The unit execs `scripts/start_server.sh` with the rendered `Environment=LLM_*`
+lines, so the service uses exactly the same config/registry/flag logic as a
+manual launch — no hand-edited flags to keep in sync. Preview the rendered
+unit without installing: `LLM_MODEL=qwen4 ./scripts/service_manager.sh render`.
 Manual launch (Phase 4) remains the recommended daily path — it offers the
 speed-mode menu and live metrics.
 

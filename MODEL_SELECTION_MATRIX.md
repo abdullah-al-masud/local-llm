@@ -1,5 +1,26 @@
 # Curated Model Roster & Editor Setup Matrix
 
+## 0. Start here — your first model by hardware
+
+| Hardware | First model | Download-recipe id | Notes |
+|---|---|---|---|
+| **No GPU** (CPU-only) | Qwen2.5-Coder-1.5B Q8_0 (~1.8 GB) | `qwen25-coder-1.5b-q8_0` | Build llama.cpp with `-DGGML_CUDA=OFF`; enter `0` at the VRAM prompt; ~8 GB RAM minimum |
+| **Any NVIDIA GPU (≤8 GB)** | Qwen2.5-Coder-1.5B Q8_0 (~1.8 GB) | `qwen25-coder-1.5b-q8_0` | Fully in VRAM; measured ~310 tok/s |
+| **12–20 GB VRAM** | Qwen2.5-Coder-1.5B Q8_0, then Qwen2.5-Coder-32B Q4_K_M | `qwen25-coder-32b-q4km` | The 32B needs hybrid RAM overflow below ~22 GB |
+| **24 GB VRAM (reference)** | Qwen4-35B-A3B UD-IQ4_XS | `qwen4-35b-a3b-iq4xs` | Flagship: MTP `maxspeed`, 256k ctx, vision. Alternative: Muse-Glimmer-1.5-30B Q4_K_XL (~15.7 GB, DFlash draft) |
+
+The starter model is deliberately tiny: it proves the
+build → download → serve → verify → Cline pipeline in minutes at near-zero
+risk ([GETTING_STARTED.md](GETTING_STARTED.md)).
+
+> The roster below is curated for the reference 24 GB testbed. Only the
+> recipe ids above are wired into `configs/models.yaml` /
+> `scripts/download_models.sh`; the other rows are candidate models — the
+> launcher discovers and serves **any** GGUF you place in the model dir,
+> registered or not (a registry entry only adds per-model defaults).
+
+---
+
 ## 1. Top 1–2 Models Per Provider for RTX 3090 Ti (24 GB VRAM + 64 GB RAM)
 
 | Provider | Model Option | Quantization | Where it Runs | Generation Speed | Why It's Selected & When to Use It |

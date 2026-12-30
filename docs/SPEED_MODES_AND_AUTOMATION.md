@@ -1,9 +1,10 @@
 # Speed Modes & Automation Roadmap
 
 <!-- docs/SPEED_MODES_AND_AUTOMATION.md -->
-How inference speed modes work today, why they are Qwen4-specific, and how
-the system can be generalized (auto-speed selection, per-model capability
-detection, automated llama.cpp upgrades) without breaking existing setups.
+How inference speed modes work today — capability-gated and registry-driven
+since the 2026-12 config rework — and what remains on the automation
+roadmap (automated side-by-side llama.cpp upgrades) without breaking
+existing setups.
 
 ---
 
@@ -55,18 +56,27 @@ speculation mechanisms:
 
 ---
 
-## 2. Current architecture (as it is now)
+## 2. Current architecture (registry + capability-gated modes)
+
+The old `IS_QWEN4` name heuristic is **gone**. Two mechanisms replaced it
+(config rework, 2026-12): the **model registry** (`configs/models.yaml` —
+per-model `default_speed`, `default_ctx`, `vram_target_gb`, aliases,
+on-disk `dir:`) and a **capability probe** (`gguf_info.py --caps` scans the
+GGUF's tensor directories for MTP/nextn draft weights). A mode is applied
+only when its ingredients actually exist for the selected file.
 
 ```mermaid
 flowchart TD
-    A["start_server.sh"] --> B["gguf_info.py discovery<br/>recursive scan, reads GGUF headers:<br/>arch, quant, size, layers, ctx cap"]
+    A["start_server.sh"] --> R["registry lookup<br/>configs/models.yaml match →<br/>alias, default_ctx, default_speed,<br/>vram_target_gb, dir / search_dirs"]
+    R --> B["gguf_info.py discovery<br/>recursive scan (MODEL_DIR + declared dirs),<br/>reads GGUF headers: arch, quant,<br/>size, layers, ctx cap"]
     B --> C{"model menu<br/>default = largest"}
-    C --> D{"IS_QWEN4?<br/>name heuristic:<br/>qwen4 or 35b-a3b in name"}
-    D -- yes --> E["speed mode menu<br/>baseline / maxspeed / ngram"]
-    D -- no --> F["no speed menu<br/>KV=q8_0, no speculation,<br/>no -bs, default batches"]
-    E --> G["context window prompt<br/>free-form: 100k / 320k / 1m / raw"]
+    C --> P["capability probe<br/>gguf_info.py --caps:<br/>MTP draft tensors in this GGUF?"]
+    P --> D{"modes this model supports"}
+    D -- "MTP detected + registry<br/>default_speed: maxspeed" --> E["maxspeed applied<br/>(menu can still pick<br/>baseline / ngram)"]
+    D -- "no MTP weights" --> F["baseline default<br/>(fallback printed); ngram<br/>still offered — weight-free"]
+    E --> G["context window prompt<br/>default from registry (256k policy);<br/>free-form: 100k / 320k / 1m / raw"]
     F --> G
-    G --> H["VRAM target prompt<br/>0=CPU, 4-20=hybrid layer calc,<br/>21-24=full offload -ngl 99"]
+    G --> H["VRAM target prompt<br/>0=CPU-only, mid=hybrid layer calc,<br/>≥autofit-min=auto-fit; default from<br/>registry vram_target_gb"]
     H --> I["vision: auto-find mmproj gguf"]
     I --> J["launch FOREGROUND:<br/>llama-server + tee log"]
     J --> K{"load failed with<br/>VRAM / OOM error?"}
@@ -74,20 +84,23 @@ flowchart TD
     K -- no --> M["run / fail with genuine<br/>error printed on cmd"]
 ```
 
-### The Qwen4-specific gates (what does NOT generalize today)
+### What gates what today
 
-| Gate | Code location | Effect on non-Qwen4 models |
+| Gate | Mechanism | Effect |
 |---|---|---|
-| `IS_QWEN4` name heuristic | start_server.sh ~L165 | No speed menu at all → non-Qwen4 models always run **baseline-equivalent** (q8_0 KV, no speculation, no `-bs`) even when faster modes are available |
-| `--spec-type draft-mtp` | maxspeed branch | Would **fail** on models without MTP draft weights |
-| q4_0 KV assumption | maxspeed branch | KV economics differ per arch (MLA models like GLM/deepseek2 have very different KV sizes) |
-| F-002 MTP draft-ctx patch | patches/ + switch_mtp.sh | Qwen4-at-256k-specific mitigation; other models have their own failure modes |
+| MTP availability | capability probe (`gguf_info.py --caps` tensor scan), **not** a name heuristic | `maxspeed`'s MTP branch applies only when draft weights are detected in the selected GGUF; otherwise the launcher falls back to baseline with a printed note. Any MTP-capable checkpoint gets maxspeed with zero code changes |
+| Per-model defaults | `configs/models.yaml` registry (`default_speed`, `default_ctx`, `vram_target_gb`, `alias`, `dir:`) | Registered models launch with tuned defaults; unregistered ones fall through to `defaults:` → `settings.yaml` → script defaults |
+| DFlash companions | registry `dflash: true` + auto-attach of `dflash-*.gguf` | Muse-Glimmer gets draft-model speculation without MTP |
+| ngram speculation | weight-free (`--spec-type ngram-mod`) | Offered / works on **any** model |
+| q4_0 KV assumption | speed profiles in `configs/settings.yaml` | KV economics still fixed per profile — per-arch KV sizing remains a future knob (MLA models differ) |
+| F-002 MTP draft-ctx patch | patches/ + `LLAMA_MTP_DRAFT_CTX` | Qwen4-at-256k mitigation with graceful degradation; other models have their own failure modes |
 | Layer/ctx metadata | gguf_info.py | Some GGUFs (e.g. Kimi trunk GPTQ) lack headers → `TOTAL_LAYERS=99` fallback |
 
-**What already generalizes (no change needed):** model discovery, menu,
-ctx shorthand input, VRAM modes, OOM auto-retry, vision auto-search,
-fail-fast diagnostics, and *all* benchmarking/eval tooling (they talk to the
-OpenAI-compatible API on :8080, model-agnostic by construction).
+**What already generalizes (no change needed):** model discovery, registry
+defaults, capability-gated speed modes, ctx shorthand input, VRAM modes, OOM
+auto-retry, vision auto-search, fail-fast diagnostics, and *all*
+benchmarking/eval tooling (they talk to the OpenAI-compatible API on :8080,
+model-agnostic by construction).
 
 ---
 
@@ -95,9 +108,14 @@ OpenAI-compatible API on :8080, model-agnostic by construction).
 
 Three automation layers, each independently useful:
 
-### Layer A — Capability-based auto-speed (model-agnostic maxspeed)
+### Layer A — Capability-based auto-speed ✅ IMPLEMENTED (2026-12)
 
-Replace the `IS_QWEN4` name heuristic with a **capability probe**:
+The `IS_QWEN4` name heuristic was replaced by the **capability probe**
+(`gguf_info.py --caps`) plus the `configs/models.yaml` registry: the probe
+decides which modes a model can run, the registry's `default_speed` decides
+what it runs by default, and `LLM_KV=` overrides interactively or from env.
+What shipped is described in §2; the original design sketch is kept below
+for reference:
 
 ```mermaid
 flowchart TD
@@ -148,7 +166,19 @@ flowchart TD
 functional until the new one passes smoke test; rollback is one command;
 upgrade is manual or reminder-triggered — never an unattended swap.
 
-### Layer C — Per-model config table (zero-code onboarding)
+### Layer C — Per-model config table ✅ IMPLEMENTED (as one YAML registry, 2026-12)
+
+Shipped differently than the sketch below: instead of one `.env` file per
+model, a single **`configs/models.yaml` registry** holds all per-model
+fields (`match`, `alias`, `default_ctx`, `default_speed`, `vram_target_gb`,
+vision/DFlash behaviour, eval tokenizer pairing, `search_dirs`, canonical
+`dir:`). Resolution chain: registry entry → registry `defaults:` →
+`configs/settings.yaml` → script default. New model → new GGUF lands →
+discovery picks it up → registry entry optional (absent entry = sensible
+settings.yaml defaults). See
+[details/13-yaml-configuration.md](details/13-yaml-configuration.md).
+
+Original sketch (superseded):
 
 ```
 configs/models/
@@ -157,9 +187,6 @@ configs/models/
   kimi-linear-48b.env    # requires llama.cpp >= bXXXX (kimi-linear arch)
   ...
 ```
-
-start_server.sh reads the table if present; absent entry = sensible defaults.
-New model → new GGUF lands → discovery picks it up → config entry optional.
 
 ---
 
@@ -174,19 +201,20 @@ New model → new GGUF lands → discovery picks it up → config entry optional
 | Vision (mmproj auto-search) | dir scan | ✅ already | none |
 | Benchmarks & evals (bench_llm, lm-eval, LCB, dashboard) | OpenAI API on :8080 | ✅ already | none |
 | Fail-fast diagnostics | log grep + print | ✅ already | none |
-| **Speed modes** | Qwen4 name heuristic | ❌ | Layer A: capability probe + config table (~30–60 lines) |
-| **MTP applicability** | Qwen4-only weights | ⚠️ per-family | detect draft tensors / companion drafts; ngram fallback everywhere |
-| **KV quant choice** | q4_0/q8_0 fixed per mode | ⚠️ | per-arch KV economics in config table |
+| **Speed modes** | capability-gated (tensor probe) + registry `default_speed` | ✅ done | — |
+| **MTP applicability** | probe detects draft tensors in any GGUF; DFlash companions auto-attach; ngram everywhere | ✅ done | — |
+| **KV quant choice** | q4_0/q8_0 fixed per profile in `settings.yaml` | ⚠️ | per-arch KV economics as a profile knob |
 | **llama.cpp upgrades** | manual rebuild | ❌ | Layer B: side-by-side build script (~150 lines) |
 | **MTP patch lifecycle** | manual apply/check | ⚠️ | auto-try on upgrade; retire if upstream fixed |
 | **Architecture support** | binary-dependent | ❌ never in our code | only newer llama.cpp (Layer B solves) |
 | GGUF metadata gaps (Kimi trunk) | TOTAL_LAYERS=99 fallback | ⚠️ | per-format parsing or config override |
 
-## 5. Recommended order
+## 5. Recommended order (updated after the 2026-12 config rework)
 
-1. **Layer B** (upgrade script) — unlocks the 4 currently-dead models;
-   everything else keeps working unchanged.
-2. **Layer A** (capability probe) — removes the Qwen4 gate; biggest
-   day-2 win for any future model.
-3. **Validation hook** — bench pair + eval smoke after each upgrade.
-4. **Layer C** (config table) — optional polish once A/B land.
+1. ~~Layer A (capability probe)~~ — **done**: probe + registry removed the
+   Qwen4 name gate; any MTP-capable model now gets maxspeed automatically.
+2. ~~Layer C (per-model config)~~ — **done**: `configs/models.yaml` registry.
+3. **Layer B** (side-by-side upgrade script) — the remaining roadmap item;
+   unlocks models that need newer llama.cpp builds; everything else keeps
+   working unchanged.
+4. **Validation hook** — bench pair + eval smoke after each upgrade.

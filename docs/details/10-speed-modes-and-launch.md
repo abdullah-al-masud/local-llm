@@ -117,10 +117,16 @@ Why each maxspeed ingredient is there:
 
 ## Deep dive: config resolution order
 
-Every setting resolves: **env var → `config.env` → script default**.
-Example: `LLM_CTX` env beats `config.env`'s `LLM_CTX=` line beats the 256k
-default. This is what makes the stack portable across machines without
-editing scripts ([README portability row](../../README.md)).
+Every setting resolves: **env var → `config.env` → model registry
+(`configs/models.yaml`) / machine policy (`configs/settings.yaml`) → script
+default**. Example: `LLM_CTX` env beats the registry entry's `default_ctx`
+beats the `defaults:` / settings.yaml fallback. Machine paths resolve
+env → `config.env` → `settings.yaml` `paths:` → built-in default. Speed-mode
+defaults come from the registry's `default_speed`, gated by a capability
+probe (`gguf_info.py --caps` scans the GGUF for MTP draft tensors). This is
+what makes the stack portable across machines without editing scripts
+([README portability row](../../README.md),
+[doc 13](13-yaml-configuration.md)).
 
 ## Offload failure handling
 
