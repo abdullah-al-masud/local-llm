@@ -17,6 +17,48 @@
 
 ---
 
+## 0. Status update (2026-12-30, post-review remediation)
+
+Work rounds landed as commits `6ecdeb9` → `37c01a1` → `5da62d5` → `b4b72e3`
+→ `e7fb467` → `68689b8` → `d0adbac` → `20d92c9` on top of baseline `8700ad4`.
+The findings below are kept verbatim as the historical record; this section is
+the authoritative status.
+
+| Item | Status | Detail |
+|---|---|---|
+| **Q1** AIME25 = 0.0 | **FIXED — verified live 2/2** | Four root causes, all fixed: (1) lm-eval `max_length=2048` emptying prompts (`6ecdeb9`, `eval.max_length: 65536`); (2) packaged `until` list tuned for Llama (`6ecdeb9`, task override `scripts/eval/quality/tasks/aime25.yaml`); (3) patched server rejects token-ID-array prompts (`e7fb467`, `tokenized_requests=False`); (4) bare completion prompt never entering chat/thinking format → 133-answer runaway generations (`68689b8`, chat-structured `doc_to_text`). Verification run `20261230T092643`: both samples single-problem, full reasoning, `\boxed{}` answers, clean stop. |
+| **Q2** IFEval low | **User re-run pending** | Owner re-running IFEval to confirm; no code change made. |
+| **Q3** KV quality gate | **Tooling complete; A/B run pending owner window** | `kv_quality_gate.sh` (run with KV-tag preflight) + `kv_gate_compare.py` (threshold verdict) + procedure `docs/EVALUATION.md` §4.1 (`b4b72e3`). The actual q8_0-vs-q4_0 comparison needs server restarts — deferred to the owner's quiet window. Fallback if gate fails: q8_0 KV @ 196k + MTP n2. |
+| **Q4–Q6, §4 speed items** | **Out of scope (owner decision)** | Explicitly deferred: "not real improvements" / not accuracy blockers. |
+| **G1** eval tokenizer | **FIXED** (`37c01a1`) | Registry `tokenizer:` pairing → auto-download → fail loudly; resolved from the *served* GGUF path via `/props`, never a silent default. |
+| **G2** hardcoded aliases | **FIXED** (`37c01a1`) | `gguf_info.py` registry-first lookup (stdlib-only degradation); historical aliases kept in `models.yaml` for benchmark-tag comparability. |
+| **G3** Ampere-only install | **FIXED** (`5da62d5`) | CUDA arch auto-detected from `nvidia-smi compute_cap`; overrides `LLM_CUDA_ARCH` / `CMAKE_CUDA_ARCHITECTURES`. |
+| **G4** 256k-everywhere ctx | **PARTIAL** | Per-model `default_ctx` now possible in `models.yaml` (registry); the reference-machine 256k default remains in `settings.yaml` by design. |
+| **G5** systemd bypasses config | **FIXED** (`5da62d5`) | `configs/local-llm.service` is now a launcher-based template (execs `start_server.sh`, `Environment=LLM_*`); `service_manager.sh` gained `render`/`uninstall` (placeholder rendering verified with `systemd-analyze verify`). |
+| **G6** dashboard config-blind | **FIXED** (`5da62d5`) | Dashboard imports `yconf` (port/VRAM/profile/eval defaults); KV selectbox from `speed_profiles`; MTP options capability-gated via `gguf_info.py --caps`; `pyyaml` added to `.venv-dash`. |
+| **G7** misc nits | **Deferred** | Not in the approved round scope. |
+| **C1–C5** config organization | **DONE** (`37c01a1`) | Generic `shell_settings()` leaf-walker with section-prefix map; model-dependent params in `models.yaml` (alias/default_speed/vram_target_gb/tokenizer/search_dirs/downloads), model-independent in `settings.yaml`; per-model model paths (HDD/SSD freedom) via `search_dirs` + `model_search_roots()`; `yconf validate` for schema hardening. |
+| **R1** no LICENSE | **OPEN — owner decision** | License choice (MIT vs Apache-2.0) + attribution story for `patches/` and `.clinerules/` provenance. Top remaining release blocker. |
+| **R2** malformed tables | **FIXED** (`20d92c9`) | README model table + EVALUATION frontier rows; repo-wide scan now reports zero cell-count mismatches. |
+| **R3** version story | **Deferred (docs pass)** | Docs still say b13185; live engine is the patched b13792-src build (reports `b0-unknown`). Needs one canonical statement + provenance fix for the tarball build. |
+| **R4** stale behavior claims | **PARTIAL** | `details/01` download_hf.py ref fixed (`d0adbac`); `details/13`'s "YAML configs committed" claim is now true (baseline). Vision-default, download-menu numbers, Layer-A-claims, OOM-retry phantom, `details/10` resolution order: still open — docs pass. |
+| **R5** uncommitted work + dead artifacts | **RESOLVED** | Config layer committed at baseline `8700ad4` + rounds. The failed-run `stdout.log`-only dirs are untracked (gitignored via `*.log`) and will not publish; they remain on disk only. |
+| **R6** machine values in policy files | **PARTIAL** | Service template placeholders fixed via G5; per-model `vram_target_gb` overrides added. `settings.yaml` still carries `gpu_label`/`system_ram_gb`/`default_target_gb: 24` — auto-detect or config.env move still open. |
+| **D1–D6, H1** docs strategy / CI | **Deferred** | Not in the approved round scope. |
+
+**Integration review (2026-12-30):** bash/py syntax clean repo-wide; every
+`yconf` subcommand and `YCONF_*` variable referenced by scripts is emitted;
+registry lookup verified with realistic path/name/alias inputs; dashboard
+deps resolve in `.venv-dash`; zero broken relative links and zero table
+mismatches across all markdown; 41 tests pass. The live llama-server
+(PID 2580094) and the owner's dashboard (:8501) were never touched.
+
+**Remaining before public release:** R1 (LICENSE — owner decision), then the
+deferred docs pass (R3 version story, R4 stale claims, D-section), optionally
+R6 auto-detect, Q2 IFEval re-run, and the Q3 A/B in a quiet window.
+
+---
+
 ## 1. Overall verdict
 
 The repo has moved decisively in the right direction since the last review.
